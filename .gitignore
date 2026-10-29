@@ -1,0 +1,12 @@
+# runtime data (working copy, app DB, backups, staged uploads)
+var/
+# python
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+backend/.env
+# node
+frontend/node_modules/
+frontend/dist/
+*.log

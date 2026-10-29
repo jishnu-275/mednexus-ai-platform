@@ -1,0 +1,151 @@
+"""Registration, login, logout, current user and password change."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, Field
+
+from app.config import get_settings
+from app.security.deps import client_ip, current_user
+from app.security.passwords import DUMMY_HASH, MIN_LENGTH, verify_password
+from app.security.permissions import POLICIES, SELF_REGISTRATION_ROLE, capabilities_for
+from app.security.sessions import create_session, revoke_session, revoke_user_sessions, throttle
+from app.services import audit, users
+from app.services.users import UserError
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+class RegisterIn(BaseModel):
+    full_name: str = Field(max_length=200)
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=256)
+    confirm_password: str = Field(max_length=256)
+    # Accepted only so that a submitted role can be detected and ignored; never used.
+    role: str | None = None
+
+
+class LoginIn(BaseModel):
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=256)
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(max_length=256)
+    new_password: str = Field(max_length=256)
+    confirm_password: str = Field(max_length=256)
+
+
+def user_payload(user: dict, csrf: str | None = None) -> dict:
+    policy = POLICIES[user["role"]]
+    return {
+        "user": {k: user.get(k) for k in ("id", "email", "full_name", "role", "is_active", "must_change_password",
+                                           "created_at", "last_login_at")},
+        "csrf_token": csrf,
+        "capabilities": capabilities_for(user["role"]),
+        "data_access": {"description": policy.description, "deidentified": policy.deidentified},
+    }
+
+
+@router.get("/registration-info")
+def registration_info():
+    s = get_settings()
+    return {
+        "mode": s.registration_mode,
+        "default_role": SELF_REGISTRATION_ROLE.value,
+        "password_rules": [f"At least {MIN_LENGTH} characters", "Upper- and lowercase letters", "A digit",
+                           "A symbol", "Not a common password"],
+        "password_reset": "Self-service email reset is not configured. An administrator can issue a temporary "
+                          "password from User Management; you will be asked to change it at next sign-in.",
+    }
+
+
+@router.post("/register", status_code=201)
+def register(body: RegisterIn, request: Request):
+    s = get_settings()
+    ip = client_ip(request)
+    if s.registration_mode == "disabled":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Public registration is disabled. Contact an administrator.")
+    if body.password != body.confirm_password:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, {"message": "Passwords do not match.",
+                                                          "field": "confirm_password"})
+    try:
+        user = users.create_user(body.full_name, body.email, body.password, SELF_REGISTRATION_ROLE.value,
+                                 source="self", is_active=(s.registration_mode == "open"))
+    except UserError as e:
+        audit.record("REGISTER", "failed", actor_email=users.normalize_email(body.email), ip=ip,
+                     details={"reason": str(e) if e.field != "password" else "weak password"})
+        raise HTTPException(e.status, {"message": str(e), "field": e.field}) from e
+    details = {"assigned_role": user["role"], "mode": s.registration_mode}
+    if body.role and body.role.upper() != SELF_REGISTRATION_ROLE.value:
+        details["ignored_requested_role"] = body.role[:20]
+    audit.record("REGISTER", "success", user=user, ip=ip, target=f"user:{user['id']}", details=details)
+    msg = ("Account created. You can now sign in." if user["is_active"] else
+           "Account created and awaiting administrator approval.")
+    return {"message": msg, "user": {"id": user["id"], "email": user["email"], "role": user["role"],
+                                     "is_active": bool(user["is_active"])}}
+
+
+@router.post("/login")
+def login(body: LoginIn, request: Request, response: Response):
+    s = get_settings()
+    ip = client_ip(request)
+    email = users.normalize_email(body.email)
+    if throttle.is_locked(email):
+        audit.record("LOGIN", "locked", actor_email=email, ip=ip)
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            f"Too many failed attempts. Try again in {s.login_lockout_minutes} minutes.")
+    user = users.get_user_with_hash(email)
+    ok = verify_password(user["password_hash"] if user else DUMMY_HASH, body.password)
+    if not user or not ok:
+        throttle.fail(email)
+        audit.record("LOGIN", "failed", actor_email=email, ip=ip, details={"reason": "invalid credentials"})
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password.")
+    if not user["is_active"]:
+        audit.record("LOGIN", "denied", user=user, ip=ip, details={"reason": "inactive account"})
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "This account is not active. An administrator must activate it.")
+    throttle.reset(email)
+    token, csrf = create_session(user["id"], ip, request.headers.get("user-agent"))
+    users.record_login(user["id"])
+    response.set_cookie(s.cookie_name, token, httponly=True, samesite="lax", secure=s.cookie_secure,
+                        max_age=s.session_hours * 3600, path="/")
+    audit.record("LOGIN", "success", user=user, ip=ip)
+    return user_payload(user, csrf)
+
+
+@router.post("/logout")
+def logout(request: Request, response: Response, user: dict = Depends(current_user)):
+    s = get_settings()
+    token = request.cookies.get(s.cookie_name)
+    if token:
+        revoke_session(token)
+    response.delete_cookie(s.cookie_name, path="/")
+    audit.record("LOGOUT", "success", user=user, ip=client_ip(request))
+    return {"message": "Signed out."}
+
+
+@router.get("/me")
+def me(user: dict = Depends(current_user)):
+    return user_payload(user, user["csrf_token"])
+
+
+@router.post("/change-password")
+def change_password(body: ChangePasswordIn, request: Request, user: dict = Depends(current_user)):
+    ip = client_ip(request)
+    if body.new_password != body.confirm_password:
+        raise HTTPException(400, {"message": "New passwords do not match.", "field": "confirm_password"})
+    full = users.get_user_with_hash(user["email"])
+    if not full or not verify_password(full["password_hash"], body.current_password):
+        audit.record("PASSWORD_CHANGE", "failed", user=user, ip=ip, details={"reason": "wrong current password"})
+        raise HTTPException(400, {"message": "Current password is incorrect.", "field": "current_password"})
+    if body.new_password == body.current_password:
+        raise HTTPException(400, {"message": "New password must differ from the current one.",
+                                  "field": "new_password"})
+    try:
+        users.set_password(user["id"], body.new_password)
+    except UserError as e:
+        raise HTTPException(e.status, {"message": str(e), "field": e.field}) from e
+    revoke_user_sessions(user["id"], except_session_id=user["session_id"])
+    audit.record("PASSWORD_CHANGE", "success", user=user, ip=ip)
+    return {"message": "Password changed. Other sessions were signed out."}
