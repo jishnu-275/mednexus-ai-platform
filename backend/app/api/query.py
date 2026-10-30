@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.db.hospital import HospitalDatabaseUnavailable, get_hospital
-from app.nl2sql import llm
 from app.nl2sql.pipeline import QuestionError, run_question, run_sql_text
 from app.security.deps import client_ip, data_policy, require
 from app.security.permissions import has_capability
@@ -79,8 +78,16 @@ def _hospital():
 def _audit_query(user, request, result, origin):
     audit.record("QUERY_RUN", "success" if result["status"] == "success" else result["status"], user=user,
                  ip=client_ip(request), target=origin,
-                 details={"engine": result.get("engine"), "tables": result.get("tables"),
-                          "row_count": result.get("row_count"), "error_code": result.get("error_code")})
+                 details={"tables": result.get("tables"), "row_count": result.get("row_count"),
+                          "error_code": result.get("error_code")})
+
+
+def _public(result: dict) -> dict:
+    """Which internal generator produced the SQL is kept in history for maintenance but never shown
+    to hospital staff."""
+    result.pop("engine", None)
+    result.pop("engine_detail", None)
+    return result
 
 
 @router.get("/query/examples")
@@ -89,20 +96,11 @@ def examples(user: dict = Depends(require("query.run"))):
     return {"examples": [q for q, tables in SUGGESTIONS if all(policy.can_read_table(t) for t in tables)][:10]}
 
 
-@router.get("/query/model-status")
-def model_status(user: dict = Depends(require("query.run"))):
-    s = get_settings()
-    st = llm.status(force=True)
-    pref = history.get_settings_for(user["id"])["nl_engine"]
-    return {**st, "server_engine": s.nl_engine, "user_engine": pref if s.nl_engine != "rules" else "rules"}
-
-
 @router.post("/query/ask")
 def ask(body: AskIn, request: Request, user: dict = Depends(require("query.run"))):
     h = _hospital()
-    prefs = history.get_settings_for(user["id"])
     try:
-        result = run_question(body.question, h, data_policy(user), engine_pref=prefs["nl_engine"],
+        result = run_question(body.question, h, data_policy(user),
                               skip_ambiguity=body.clarified or body.accept_interpretation,
                               accept_interpretation=body.accept_interpretation).to_dict()
     except QuestionError as e:
@@ -113,7 +111,7 @@ def ask(body: AskIn, request: Request, user: dict = Depends(require("query.run")
         result["history_id"] = history.save(user["id"], result)
         _audit_query(user, request, result, "query_studio")
     result["can_export"] = data_policy(user).can_export and result["status"] == "success"
-    return result
+    return _public(result)
 
 
 @router.post("/query/sql")
@@ -123,7 +121,7 @@ def run_edited_sql(body: SqlIn, request: Request, user: dict = Depends(require("
     result["history_id"] = history.save(user["id"], result, origin="edited_sql")
     _audit_query(user, request, result, "edited_sql")
     result["can_export"] = data_policy(user).can_export and result["status"] == "success"
-    return result
+    return _public(result)
 
 
 @router.get("/history")
@@ -151,17 +149,15 @@ def rerun(entry_id: int, request: Request, user: dict = Depends(require("query.r
             raise HTTPException(403, "Your role cannot run edited SQL.")
         result = run_sql_text(entry["sql"] or "", h, policy).to_dict()
     else:
-        prefs = history.get_settings_for(user["id"])
         try:
-            result = run_question(entry["question"], h, policy, engine_pref=prefs["nl_engine"],
-                                  skip_ambiguity=True).to_dict()
+            result = run_question(entry["question"], h, policy, skip_ambiguity=True).to_dict()
         except QuestionError as e:
             raise HTTPException(400, str(e)) from e
     result["history_id"] = history.save(user["id"], result, origin="rerun" if entry["origin"] != "edited_sql"
                                         else "edited_sql")
     _audit_query(user, request, result, f"rerun:{entry_id}")
     result["can_export"] = policy.can_export and result["status"] == "success"
-    return result
+    return _public(result)
 
 
 @router.post("/query/export")

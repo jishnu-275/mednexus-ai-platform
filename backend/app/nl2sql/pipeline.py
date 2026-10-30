@@ -272,8 +272,7 @@ def run_question(question: str, hospital: HospitalDB, policy: DataPolicy, *, eng
     # --- Rule-based fallback ----------------------------------------------------------
     if validated is None and engine_pref in {"hybrid", "auto", "rules"}:
         if rule_plan and rule_plan.confident:
-            if use_rules(rule_plan) and errors:
-                res.warnings.append("Local model unavailable or unsuccessful; used the rule engine. " + errors[-1])
+            use_rules(rule_plan)
         elif rule_plan:
             # Partially understood: do NOT execute a materially different interpretation silently.
             return done(_clarify_partial(res, rule_plan, question, errors))
@@ -283,16 +282,15 @@ def run_question(question: str, hospital: HospitalDB, policy: DataPolicy, *, eng
     if validated is None:
         res.status = "cannot_answer"
         restricted = next((e for e in errors if "restricted" in e or "not available to the" in e), None)
-        res.error = restricted or ("The question could not be converted into a safe, valid query. "
-                                   + " ".join(errors[-2:]))
+        # Internal generator errors stay out of the message: hospital staff get plain guidance.
+        res.error = restricted or ("I couldn't answer this question reliably. Try rephrasing it, or name the data "
+                                   "you want (for example admissions, lab results or appointments).")
         res.error_code = "restricted" if restricted else "generation_failed"
         return done(res)
 
     res.sql = validated.sql
     res.tables = validated.tables
     res.interpretation = describe_sql(validated.sql, hide_limit=validated.limit_added)
-    for t in validated.tables:
-        res.warnings.extend(DATA_QUALITY_NOTES.get(t, [])[:1])
     try:
         out = execute_validated(hospital, validated, policy)
     except QueryExecutionError as e:
@@ -325,11 +323,10 @@ def _clarify_partial(res: PipelineResult, plan, question: str, errors: list[str]
     res.status = "needs_clarification"
     res.interpretation = describe_sql(plan.sql)
     res.interpretation_steps.extend(plan.interpretation)
-    model_note = f" (The local model could not answer either: {errors[-1]})" if errors else ""
     res.clarification = {
         "kind": "partial",
         "term": None,
-        "message": "I only partly understood this question. " + _plan_gaps(plan) + model_note +
+        "message": "I only partly understood this question. " + _plan_gaps(plan) +
                    " Rephrase it, or run the closest interpretation shown below.",
         "options": [{"label": "Run this interpretation anyway", "description": res.interpretation,
                      "question": question, "accept": True}],

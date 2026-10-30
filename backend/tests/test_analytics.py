@@ -59,7 +59,7 @@ def test_role_dashboards_only_use_permitted_data(hosp, role):
 
 def test_dashboard_api(client_for):
     d = client_for("ADMIN").get("/api/dashboard").json()
-    assert d["system"]["database"]["available"] and d["system"]["database"]["original_unchanged"]
+    assert d["system"]["records_available"] and d["system"]["integrity_verified"]
     assert d["data_period"]["from"].startswith("2024")
     assert d["title"] == "Administration Dashboard" and "invitations" in d and "recent_admin_activity" in d
     n = client_for("NURSE").get("/api/dashboard").json()

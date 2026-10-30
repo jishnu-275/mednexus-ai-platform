@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ApiError, api, download } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { ChartCard, ResultViz, type AnalysisResult } from "../components/charts";
+import { LabResultsPanel } from "../components/LabResults";
 import { Alert, Button, Card, PageHeader, Select, Spinner, Tabs } from "../components/ui";
 import { useApi, useDocumentTitle } from "../lib/hooks";
 import { sortOptions } from "../lib/options";
@@ -154,7 +155,8 @@ export default function AnalyticsPage({ page }: { page: string }) {
   const [cat, setCat] = useState("");
   const active = cat || categories[0];
   const items = (data?.analyses ?? []).filter((a) => categories.length <= 1 || a.category === active);
-  const available = items.filter((a) => a.available);
+  const available = items.filter((a) => a.available && a.id !== "lab_flags");
+  const showLabs = items.some((a) => a.id === "lab_flags" && a.available);
   const restricted = items.filter((a) => !a.available);
   const Icon = PAGE_DEFS[page]?.icon;
 
@@ -169,7 +171,8 @@ export default function AnalyticsPage({ page }: { page: string }) {
           {categories.length > 1 && (
             <div className="overflow-x-auto"><Tabs label="Analysis category" value={active} onChange={setCat} options={categories.map((c) => ({ value: c, label: c }))} /></div>
           )}
-          {available.length > 0 ? (
+          {showLabs && <LabResultsPanel />}
+          {available.length > 0 || showLabs ? (
             <div className="grid gap-6 lg:grid-cols-2">
               {available.map((a) => <AnalysisCard key={a.id} id={a.id} canExport={data.can_export} />)}
             </div>

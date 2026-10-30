@@ -8,7 +8,7 @@ import { useApi, useDebounced, useDocumentTitle } from "../lib/hooks";
 import { ResultView, type QueryResult } from "./QueryStudio";
 
 interface Item { id: number; user_id: number; user_email: string; question: string; interpretation: string | null; sql: string | null;
-  engine: string | null; status: string; error: string | null; duration_ms: number | null; row_count: number | null; origin: string; created_at: string }
+  status: string; error: string | null; duration_ms: number | null; row_count: number | null; origin: string; created_at: string }
 
 const STATUS_TONE: Record<string, "good" | "warn" | "bad"> = { success: "good", cannot_answer: "warn", error: "bad" };
 const PAGE = 20;
@@ -72,7 +72,7 @@ export default function History() {
                   <button className="min-w-0 flex-1 text-left focus-ring rounded" onClick={() => setOpen(open === i.id ? null : i.id)} aria-expanded={open === i.id}>
                     <p className="font-medium text-ink">{i.question}</p>
                     <p className="mt-0.5 text-xs text-ink-muted">
-                      {formatDateTime(i.created_at)}{scope === "all" && ` · ${i.user_email}`} · {i.engine ?? "no engine"}
+                      {formatDateTime(i.created_at)}{scope === "all" && ` · ${i.user_email}`}
                       {i.duration_ms != null && ` · ${i.duration_ms} ms`}{i.row_count != null && ` · ${i.row_count} rows`}{i.origin !== "query_studio" && ` · ${i.origin.replace("_", " ")}`}
                     </p>
                   </button>

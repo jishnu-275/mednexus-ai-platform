@@ -52,8 +52,8 @@ def list_uploads(_: dict = Depends(require("uploads.manage"))):
                for t in h.require().tables.values() if t.name not in NON_IMPORTABLE_TABLES and t.primary_key]
     return {"jobs": imports.list_jobs(), "targets": sorted(targets, key=lambda t: t["name"]),
             "limits": {"max_upload_mb": s.max_upload_mb, "max_rows": s.max_import_rows,
-                       "accepted": ["CSV (.csv, UTF-8 preferred)", "Excel workbook (.xlsx)",
-                                    "SQLite database (.sqlite, .sqlite3, .db) — read in isolation"]}}
+                       "accepted": ["CSV file (.csv)", "Excel workbook (.xlsx)",
+                                    "Database export (.db, .sqlite, .sqlite3)"]}}
 
 
 @router.post("", status_code=201)

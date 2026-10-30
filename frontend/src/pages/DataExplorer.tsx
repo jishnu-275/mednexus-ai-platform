@@ -1,4 +1,4 @@
-import { Database, EyeOff, KeyRound, Link2, TriangleAlert } from "lucide-react";
+import { Database, EyeOff, KeyRound, Link2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
@@ -7,7 +7,7 @@ import { Alert, Badge, Card, EmptyState, PageHeader, Spinner, Tabs, cx } from ".
 import { useApi, useDocumentTitle } from "../lib/hooks";
 import { pageLabel } from "../lib/pages";
 
-interface TableSummary { name: string; group: string; row_count: number; column_count: number; hidden_column_count: number; has_quality_notes: boolean }
+interface TableSummary { name: string; group: string; row_count: number; column_count: number; hidden_column_count: number }
 
 export function SchemaView({ detail, onOpen }: { detail: TableDetail; onOpen?: (t: string) => void }) {
   return (
@@ -66,7 +66,7 @@ export default function DataExplorer() {
   const selected = params.get("table");
   const [filter, setFilter] = useState("");
   const [tab, setTab] = useState<"records" | "schema">("records");
-  const tables = useApi<{ tables: TableSummary[]; hidden_table_count: number; source: string }>("/api/explorer/tables");
+  const tables = useApi<{ tables: TableSummary[]; hidden_table_count: number }>("/api/explorer/tables");
   const detail = useApi<TableDetail>(selected ? `/api/explorer/tables/${selected}` : null);
   const settings = useApi<any>("/api/settings");
   const open = (t: string) => setParams({ table: t });
@@ -82,7 +82,7 @@ export default function DataExplorer() {
   return (
     <>
       <PageHeader icon={Database} title={title}
-        description={<>Browse the hospital database. {tables.data && <>You can access {tables.data.tables.length} tables{tables.data.hidden_table_count > 0 && ` (${tables.data.hidden_table_count} not available to your role)`}. Source: {tables.data.source}.</>}</>} />
+        description={<>Browse the hospital database. {tables.data && <>You can access {tables.data.tables.length} tables{tables.data.hidden_table_count > 0 && ` (${tables.data.hidden_table_count} not available to your role)`}.</>}</>} />
       {user?.role === "ANALYST" && (
         <Alert tone="info" className="mb-4" title="De-identified view">Names, dates of birth, free-text fields and example values are removed by the server before any data reaches you.</Alert>
       )}
@@ -102,7 +102,6 @@ export default function DataExplorer() {
                       selected === t.name ? "bg-brand-soft font-medium text-brand-strong" : "text-ink-soft hover:bg-raised hover:text-ink")}>
                     <span className="truncate font-mono text-xs">{t.name}</span>
                     <span className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-ink-muted">
-                      {t.has_quality_notes && <TriangleAlert className="h-3 w-3 text-warn" aria-label="Data-quality note" />}
                       {t.hidden_column_count > 0 && <EyeOff className="h-3 w-3" aria-label="Some columns hidden" />}
                       {t.row_count.toLocaleString()}
                     </span>
@@ -125,7 +124,6 @@ export default function DataExplorer() {
               subtitle={`${detail.data.group} · ${detail.data.row_count.toLocaleString()} rows · ${detail.data.columns.length} columns${detail.data.primary_key ? ` · key ${detail.data.primary_key}` : ""}`}
               actions={<Tabs label="Table view" value={tab} onChange={setTab} options={[{ value: "records", label: "Records" }, { value: "schema", label: "Schema & relationships" }]} />}
             >
-              {detail.data.quality_notes.map((n) => <Alert key={n} tone="warn" title="Data-quality note" className="mb-3">{n}</Alert>)}
               {tab === "records" ? <RecordsTable detail={detail.data} pageSize={settings.data?.settings.page_size ?? 25} /> : <SchemaView detail={detail.data} onOpen={open} />}
             </Card>
           )}

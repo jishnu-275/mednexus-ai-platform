@@ -5,9 +5,9 @@ import { Logo } from "../components/Logo";
 import { useApi, useDocumentTitle } from "../lib/hooks";
 
 const FEATURES = [
-  { icon: MessageSquareText, title: "Ask in plain English", text: "Questions become validated, read-only SQL using a local model or a transparent rule engine — with the SQL always visible." },
+  { icon: MessageSquareText, title: "Ask in plain English", text: "Type a question and get a direct answer, a chart and the full result from the hospital records — checked for safety and limited to what your role may see." },
   { icon: BarChart3, title: "Analytics from real records", text: "Every chart and metric is computed from the hospital database itself. No placeholder statistics." },
-  { icon: Database, title: "Schema-aware exploration", text: "Browse tables, columns, relationships and data-quality notes, filtered to what your role may see." },
+  { icon: Database, title: "Schema-aware exploration", text: "Browse tables, columns and relationships, filtered to what your role may see." },
   { icon: Lock, title: "Least-privilege by role", text: "Admin, doctor, nurse, staff and analyst roles are enforced on the server, down to individual columns." },
   { icon: ShieldCheck, title: "Tamper-evident audit", text: "Sign-ins, queries, exports and imports are recorded in an append-only, hash-chained audit trail." },
   { icon: Upload, title: "Controlled data imports", text: "CSV, Excel and SQLite files are validated, mapped and previewed before a transactional, backed-up import." },
@@ -67,7 +67,7 @@ export default function Landing() {
           </div>
           <div className="self-center rounded-xl border border-white/10 bg-white/[0.04] p-5 font-mono text-[13px] leading-relaxed text-nav-ink shadow-2xl">
             <p className="text-[#7fe0d2]">› average length of stay for emergency admissions by ward type</p>
-            <p className="mt-3 text-white/50">-- rule engine · validated · read-only</p>
+            <p className="mt-3 text-white/50">-- checked · read-only</p>
             <p><span className="text-[#8fb8ff]">SELECT</span> w.ward_type, <span className="text-[#8fb8ff]">ROUND</span>(<span className="text-[#8fb8ff]">AVG</span>(a.length_of_stay_days), 2)</p>
             <p><span className="text-[#8fb8ff]">FROM</span> admissions a <span className="text-[#8fb8ff]">JOIN</span> wards w <span className="text-[#8fb8ff]">ON</span> w.ward_id = a.ward_id</p>
             <p><span className="text-[#8fb8ff]">WHERE</span> a.admission_type = <span className="text-[#f2b36b]">'Emergency'</span></p>

@@ -128,7 +128,7 @@ export default function AdminUploads() {
   return (
     <>
       <PageHeader icon={Upload} title="Data imports"
-        description="Validate, map and preview CSV, Excel or SQLite data before importing it into the working copy of the hospital database. The original supplied database is never modified." />
+        description="Check, map and preview CSV, Excel or database files before adding their data to the hospital records. The original records are never modified." />
       <Stepper step={step} />
       {error && <Alert tone="bad" className="mb-4">{error}</Alert>}
 
@@ -168,7 +168,7 @@ export default function AdminUploads() {
 
       {job && step >= 1 && (
         <Card className="mb-4" title={<span className="flex items-center gap-2"><FileUp className="h-4 w-4" />{job.filename}</span>}
-          subtitle={`${job.kind.toUpperCase()} · ${formatBytes(job.size_bytes)} · SHA-256 ${job.sha256.slice(0, 16)}… · source “${source}”`}
+          subtitle={`${job.kind.toUpperCase()} · ${formatBytes(job.size_bytes)} · source “${source}”`}
           actions={step < 3 && <Button variant="ghost" size="sm" icon={Trash2} onClick={cancel}>Cancel upload</Button>}>
           {job.warnings.map((w) => <Alert key={w} tone="warn" className="mb-2">{w}</Alert>)}
           {info && <p className="text-sm text-ink-soft">{info.row_count.toLocaleString()} data rows · {info.headers.length} columns detected{job.sources[0]?.encoding && ` · encoding ${job.sources[0].encoding}`}</p>}
@@ -291,7 +291,7 @@ export default function AdminUploads() {
                   <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--brand))]" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
                   <span>
                     I have reviewed this preview. Import {s.insert.toLocaleString()} new and update {s.update.toLocaleString()} existing record(s) into <strong className="font-mono">{target}</strong>.
-                    A backup of the working copy is taken first and the import runs in a single transaction.
+                    A backup is taken first, and the import either completes fully or not at all.
                   </span>
                 </label>
                 <div className="mt-3 flex gap-2">

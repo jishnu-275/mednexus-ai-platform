@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../App";
 import { AuthProvider } from "../auth/AuthContext";
 import { ResultViz } from "../components/charts";
+import { LabResultsPanel } from "../components/LabResults";
 import { PasswordField } from "../components/ui";
 import { ResultView, TryAsking, type QueryResult } from "../pages/QueryStudio";
 
@@ -123,8 +124,7 @@ describe("role workspaces", () => {
 
 const BASE: QueryResult = {
   status: "success", question: "beds by status", interpretation: "Computes COUNT from beds grouped by status.",
-  interpretation_steps: ["Main table: beds"], sql: 'SELECT "status", COUNT(*) FROM "beds" GROUP BY 1', engine: "rule-based-fallback",
-  engine_detail: "Rule-based pattern matcher (not an AI model)", columns: ["status", "count"],
+  interpretation_steps: ["Main table: beds"], sql: 'SELECT "status", COUNT(*) FROM "beds" GROUP BY 1', columns: ["status", "count"],
   rows: [["Cleaning", 64], ["Occupied", 62], ["Available", 59], ["Maintenance", 55]], row_count: 4, truncated: false, duration_ms: 12, execution_ms: 1,
   summary: "Returned 4 rows.", answer: "Across 4 status groups, Cleaning has the highest number of beds (64).", kpi: null,
   chart: null, error: null, error_code: null, clarification: null, warnings: [], history_id: 5, can_export: false,
@@ -134,7 +134,7 @@ describe("query results", () => {
   it("shows the answer, a chart with type selection, the table and hidden SQL", async () => {
     render(<ResultView result={BASE} showSqlDefault={false} canEditSql={false} onRunSql={() => {}} onClarify={() => {}} />);
     expect(screen.getByTestId("answer")).toHaveTextContent("Cleaning has the highest number of beds (64)");
-    expect(screen.getByText("Rule engine")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/rule engine|local model|AI model|qwen|ollama/i);
     const picker = screen.getByLabelText("Chart") as HTMLSelectElement;
     const labels = [...picker.options].map((o) => o.textContent);
     expect(labels[0]).toMatch(/^Auto/);
@@ -169,7 +169,7 @@ describe("query results", () => {
 
   it("reports restricted queries without rows", () => {
     render(<ResultView showSqlDefault={false} canEditSql={false} onRunSql={() => {}} onClarify={() => {}} result={{
-      ...BASE, status: "cannot_answer", error_code: "restricted", error: "This question needs data from diagnoses.", rows: [], sql: null, engine: null, answer: null }} />);
+      ...BASE, status: "cannot_answer", error_code: "restricted", error: "This question needs data from diagnoses.", rows: [], sql: null, answer: null }} />);
     expect(screen.getByText("Restricted data")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
@@ -217,5 +217,61 @@ describe("visualisations", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Table" }));
     expect(screen.getAllByRole("row")).toHaveLength(4);
     expect(screen.getByRole("cell", { name: "C" })).toBeInTheDocument();
+  });
+});
+
+const ADMIN_PAGES = ["dashboard", "admin.users", "admin.invitations", "explorer", "analytics.all", "admin.imports", "audit", "query",
+  "history", "admin.system", "settings"];
+
+describe("final-review changes", () => {
+  it("shows roles as fixed labels — no role picker for anyone", async () => {
+    handler = (url) => (url.endsWith("/api/auth/me") ? { body: me("ADMIN", ADMIN_PAGES) }
+      : url.endsWith("/api/admin/users") ? { body: { policies: [], users: [
+          { id: 1, email: "admin@x.org", full_name: "Asha ADMIN", role: "ADMIN", role_label: "Administrator", is_active: 1, must_change_password: 0,
+            registration_source: "cli", created_at: "", last_login_at: null, employee_id: null, department: null, protected: true },
+          { id: 2, email: "doc@x.org", full_name: "Test Doctor", role: "DOCTOR", role_label: "Doctor", is_active: 1, must_change_password: 0,
+            registration_source: "invitation", created_at: "", last_login_at: null, employee_id: "EMP-1", department: null, protected: false }] } }
+      : url.includes("/api/settings") ? { body: { settings: { theme: "system" } } } : { body: {} });
+    renderAt("/admin/users");
+    expect(await screen.findByText("Test Doctor")).toBeInTheDocument();
+    expect(screen.queryAllByRole("combobox")).toHaveLength(0);
+    expect(screen.getByTestId("role-2")).toHaveTextContent("Doctor");
+    expect(screen.getAllByLabelText("Role cannot be changed")).toHaveLength(2);
+    expect(document.body.textContent).not.toMatch(/\bCLI\b|command-line/);
+  });
+
+  it("system settings show plain status only", async () => {
+    handler = (url) => (url.endsWith("/api/auth/me") ? { body: me("ADMIN", ADMIN_PAGES) }
+      : url.endsWith("/api/admin/system") ? { body: { invitation_delivery: "on_screen", status: { records_available: true, integrity_verified: true },
+          settings: [{ key: "hospital_name", label: "Hospital name shown in invitations", type: "text", value: "City Hospital", default: "", overridden: false, updated_at: null }] } }
+      : url.includes("/api/settings") ? { body: { settings: { theme: "system" } } } : { body: {} });
+    renderAt("/admin/system");
+    expect(await screen.findByText("Service status")).toBeInTheDocument();
+    expect(screen.getByText("Passed")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\bmodel\b|SHA-?256|sqlite|SMTP|\.env\b|engine/i);
+  });
+
+  it("lab results: the test and flag dropdowns re-query the summary", async () => {
+    const summary = (test: string | null, flag: string | null) => ({
+      tests: ["Hemoglobin", "Sodium"], flags: ["Normal", "Low", "High", "Critical"], test, flag, total: 30,
+      title: test ? `${test} results by flag` : flag ? `${flag} results by test` : "Lab results by test and flag",
+      columns: test ? ["flag", "results"] : flag ? ["test", "results"] : ["test", "Normal", "Low", "High", "Critical"],
+      rows: test ? [["Normal", 10], ["Low", 5], ["High", 10], ["Critical", 5]] : flag ? [["Sodium", 6], ["Hemoglobin", 4]]
+        : [["Hemoglobin", 4, 3, 4, 2], ["Sodium", 6, 3, 6, 2]],
+    });
+    handler = (url) => {
+      const u = new URL(url, "http://x");
+      return { body: summary(u.searchParams.get("test"), u.searchParams.get("flag")) };
+    };
+    render(<LabResultsPanel />);
+    expect(await screen.findByTestId("lab-summary")).toHaveTextContent("across 2 tests");
+    await userEvent.selectOptions(screen.getByLabelText("Flag"), "High");
+    await waitFor(() => expect(screen.getByTestId("lab-summary")).toHaveTextContent("flagged High across 2 tests; Sodium has the most (6)"));
+    expect(calls.at(-1)!.url).toContain("flag=High");
+    await userEvent.selectOptions(screen.getByLabelText("Flag"), "");
+    await userEvent.selectOptions(screen.getByLabelText("Test"), "Hemoglobin");
+    await waitFor(() => expect(screen.getByTestId("lab-summary")).toHaveTextContent("Hemoglobin: 30 results"));
+    expect(calls.at(-1)!.url).toContain("test=Hemoglobin");
+    expect(calls.at(-1)!.url).not.toContain("flag=");
   });
 });

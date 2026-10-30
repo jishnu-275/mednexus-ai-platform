@@ -5,7 +5,6 @@ import { useAuth, type Role } from "../auth/AuthContext";
 import { Alert, Badge, Button, Card, ConfirmDialog, PageHeader, Spinner, Tabs } from "../components/ui";
 import { formatDateTime } from "../lib/format";
 import { useApi, useDocumentTitle } from "../lib/hooks";
-import { sortOptions } from "../lib/options";
 import { InvitationsPanel } from "./Invitations";
 
 interface U {
@@ -14,10 +13,13 @@ interface U {
   department: string | null; protected: boolean;
 }
 interface Policy { role: Role; label: string; description: string; pages: string[]; table_groups: string[]; can_export: boolean }
-interface Data { users: U[]; assignable_roles: { value: Role; label: string }[]; policies: Policy[] }
+interface Data { users: U[]; policies: Policy[] }
+
+const SOURCE_LABEL: Record<string, string> = {
+  invitation: "Joined by invitation", self: "Self-registered", cli: "Set up by IT", "cli-demo": "Demo account",
+};
 
 type Pending =
-  | { kind: "role"; user: U; to: Role; toLabel: string }
   | { kind: "active"; user: U }
   | { kind: "reset"; user: U };
 
@@ -30,16 +32,12 @@ export default function AdminUsers() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: "good" | "bad" | "warn"; text: string } | null>(null);
   const [secret, setSecret] = useState<{ email: string; value: string } | null>(null);
-  const roles = sortOptions(data?.assignable_roles ?? []);
 
   async function confirmAction() {
     if (!pending) return;
     setBusy(true); setMsg(null);
     try {
-      if (pending.kind === "role") {
-        await api.patch(`/api/admin/users/${pending.user.id}`, { role: pending.to });
-        setMsg({ tone: "good", text: `${pending.user.email} is now ${pending.toLabel}. Their sessions were signed out so the new permissions apply immediately.` });
-      } else if (pending.kind === "active") {
+      if (pending.kind === "active") {
         await api.patch(`/api/admin/users/${pending.user.id}`, { is_active: !pending.user.is_active });
         setMsg({ tone: "good", text: `${pending.user.email} was ${pending.user.is_active ? "deactivated" : "activated"}.` });
       } else {
@@ -49,7 +47,7 @@ export default function AdminUsers() {
       reload();
     } catch (e) {
       setMsg({ tone: "bad", text: e instanceof ApiError ? e.message : "The change failed." });
-      reload(); // restores the displayed role if the server rejected the change
+      reload();
     } finally {
       setBusy(false); setPending(null);
     }
@@ -58,7 +56,7 @@ export default function AdminUsers() {
   return (
     <>
       <PageHeader icon={Users} title="Users & Roles"
-        description="Manage employee accounts and roles. New employees join by invitation; administrator accounts are provisioned only with the command-line tool and are protected here." />
+        description="Manage employee accounts. New employees join by invitation. An account's role is set when it is created and cannot be changed by anyone; administrator accounts are protected." />
       <div className="mb-5 overflow-x-auto">
         <Tabs label="Users and roles sections" value={tab} onChange={setTab} options={[
           { value: "accounts", label: "Accounts" }, { value: "invitations", label: "Employee invitations" },
@@ -87,25 +85,14 @@ export default function AdminUsers() {
                       <tr key={u.id} className="align-top">
                         <td className="td">
                           <p className="font-medium text-ink">{u.full_name}{self && <span className="ml-1 text-xs text-ink-muted">(you)</span>}</p>
-                          <p className="text-xs text-ink-muted">{u.email}{u.employee_id ? ` · ${u.employee_id}` : ""} · {u.registration_source}</p>
+                          <p className="text-xs text-ink-muted">{u.email}{u.employee_id ? ` · ${u.employee_id}` : ""} · {SOURCE_LABEL[u.registration_source] ?? "Account"}</p>
                         </td>
                         <td className="td">
-                          {u.protected ? (
-                            <span className="inline-flex items-center gap-1.5"><Badge tone="brand"><ShieldCheck className="h-3 w-3" />Administrator</Badge>
-                              <span className="sr-only">Protected role</span><Lock className="h-3.5 w-3.5 text-ink-muted" aria-label="Protected: managed with the CLI" /></span>
-                          ) : (
-                            <>
-                              <label className="sr-only" htmlFor={`role-${u.id}`}>Role for {u.email}</label>
-                              <select id={`role-${u.id}`} className="input w-44 py-1 text-xs" value={u.role} disabled={self || busy}
-                                onChange={(e) => {
-                                  const to = e.target.value as Role;
-                                  const opt = roles.find((r) => r.value === to);
-                                  if (to !== u.role) setPending({ kind: "role", user: u, to, toLabel: opt?.label ?? to });
-                                }}>
-                                {roles.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-                              </select>
-                            </>
-                          )}
+                          {/* Roles are fixed at account creation; the server refuses any change. */}
+                          <span className="inline-flex items-center gap-1.5" data-testid={`role-${u.id}`}>
+                            <Badge tone="brand">{u.protected && <ShieldCheck className="h-3 w-3" />}{u.role_label}</Badge>
+                            <Lock className="h-3.5 w-3.5 text-ink-muted" aria-label="Role cannot be changed" />
+                          </span>
                         </td>
                         <td className="td">
                           <Badge tone={u.is_active ? "good" : "neutral"}>{u.is_active ? "Active" : "Inactive"}</Badge>
@@ -113,7 +100,7 @@ export default function AdminUsers() {
                         </td>
                         <td className="td text-xs">{formatDateTime(u.last_login_at)}</td>
                         <td className="td">
-                          {u.protected ? <span className="text-xs text-ink-muted">Managed with the CLI</span> : (
+                          {u.protected ? <span className="text-xs text-ink-muted">Protected account</span> : (
                             <div className="flex flex-wrap gap-1">
                               <Button variant="secondary" size="sm" disabled={self} onClick={() => setPending({ kind: "active", user: u })}>
                                 {u.is_active ? "Deactivate" : "Activate"}
@@ -149,16 +136,8 @@ export default function AdminUsers() {
 
       <ConfirmDialog open={!!pending} busy={busy} onCancel={() => setPending(null)} onConfirm={confirmAction}
         tone={pending?.kind === "active" && pending.user.is_active ? "danger" : "primary"}
-        title={pending?.kind === "role" ? "Change role?" : pending?.kind === "active" ? (pending.user.is_active ? "Deactivate account?" : "Activate account?") : "Issue temporary password?"}
-        confirmLabel={pending?.kind === "role" ? "Change role" : pending?.kind === "active" ? (pending.user.is_active ? "Deactivate" : "Activate") : "Issue password"}>
-        {pending?.kind === "role" && (
-          <dl className="grid grid-cols-[7rem_1fr] gap-y-1">
-            <dt className="text-ink-muted">Employee</dt><dd className="text-ink">{pending.user.full_name} ({pending.user.email})</dd>
-            <dt className="text-ink-muted">Current role</dt><dd className="text-ink">{pending.user.role_label}</dd>
-            <dt className="text-ink-muted">New role</dt><dd className="font-semibold text-ink">{pending.toLabel}</dd>
-            <dd className="col-span-2 mt-2">Their pages, data access and exports will change to the new role's permissions, and they will be signed out.</dd>
-          </dl>
-        )}
+        title={pending?.kind === "active" ? (pending.user.is_active ? "Deactivate account?" : "Activate account?") : "Issue temporary password?"}
+        confirmLabel={pending?.kind === "active" ? (pending.user.is_active ? "Deactivate" : "Activate") : "Issue password"}>
         {pending?.kind === "active" && (pending.user.is_active
           ? <>{pending.user.email} will be signed out and unable to sign in until reactivated.</>
           : <>{pending.user.email} will be able to sign in again.</>)}

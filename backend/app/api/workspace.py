@@ -10,12 +10,13 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from app.db.hospital import DATA_QUALITY_NOTES, get_hospital
+from app.db.hospital import get_hospital
+from app.lib.ordering import sort_values
 from app.security.deps import client_ip, current_user, data_policy, deny, require
 from app.security.permissions import ROLE_LABELS, can_open_page
 from app.services import audit
 from app.services.analytics import ANALYSES, METRICS, analysis_available, run_metric
-from app.services.workspaces import PAGE_DEFS, nav_for_role
+from app.services.workspaces import PAGE_DEFS, analyses_for_role, nav_for_role
 from app.sql.executor import QueryExecutionError, run_sql
 from app.sql.validator import SQLValidationError
 
@@ -39,7 +40,7 @@ def table_summary(h, policy, name: str) -> dict:
         rows = run_sql(h, f'SELECT COUNT(*) FROM "{name}"', policy, max_rows=1).rows[0][0]
     return {"name": name, "accessible": True, "row_count": rows,
             "restricted_columns": sorted(policy.denied_columns(name)),
-            "row_filtered": bool(policy.row_filter(name)), "quality_notes": DATA_QUALITY_NOTES.get(name, [])}
+            "row_filtered": bool(policy.row_filter(name))}
 
 
 @router.get("/workspace/nav")
@@ -55,7 +56,7 @@ def page(page_id: str, request: Request, user: dict = Depends(require("dashboard
     h = _hospital()
     policy = data_policy(user)
     return {
-        "id": p.id, "title": p.title, "description": p.description, "kind": p.kind, "notes": list(p.notes),
+        "id": p.id, "title": p.title, "description": p.description, "kind": p.kind,
         "tables": [table_summary(h, policy, t) for t in p.tables],
         "metrics": [run_metric(h, policy, METRICS[m]) for m in p.metrics],
         "analyses": [{"id": a, "title": ANALYSES[a].title, "category": ANALYSES[a].category,
@@ -145,8 +146,8 @@ def patient_chart(patient_id: str, request: Request, user: dict = Depends(requir
                  "ORDER BY e.arrival_datetime DESC LIMIT 25", p),
         _section(h, policy, "Recent vital signs", "SELECT observed_at, observation_type, value, unit, flag "
                  "FROM observations WHERE patient_id = ? ORDER BY observed_at DESC LIMIT 25", p),
-        _section(h, policy, "Laboratory results", "SELECT r.resulted_at, COALESCE(c.test_name, 'Sodium (code NA)') "
-                 "AS test, r.result_value, r.unit, r.result_text, r.flag FROM lab_results r "
+        _section(h, policy, "Laboratory results", f"SELECT r.resulted_at, {LAB_TEST_NAME}, "
+                 "r.result_value, r.unit, r.result_text, r.flag FROM lab_results r "
                  "JOIN lab_orders o ON o.lab_order_id = r.lab_order_id "
                  "LEFT JOIN lab_test_catalog c ON c.test_code = r.test_code WHERE o.patient_id = ? "
                  "ORDER BY r.resulted_at DESC LIMIT 25", p),
@@ -162,3 +163,52 @@ def patient_chart(patient_id: str, request: Request, user: dict = Depends(requir
     # Access to an identified record is itself audit-worthy (patient ID only — no clinical content).
     audit.record("PATIENT_CHART_VIEW", "success", user=user, ip=client_ip(request), target=f"patient:{pid}")
     return {"patient": dict(zip(demo.columns, demo.rows[0])), "sections": sections}
+
+
+# ----------------------------------------------------------------------- lab results by test and flag
+# Sodium is the one catalog test without a code, so its results carry no code either.
+LAB_TEST_NAME = "COALESCE(c.test_name, 'Sodium') AS test"
+FLAG_ORDER = ["Normal", "Low", "High", "Critical"]  # clinical order; anything else (e.g. "Not applicable") follows
+
+
+@router.get("/labs/flag-summary")
+def lab_flag_summary(request: Request, test: str | None = Query(None, max_length=80),
+                     flag: str | None = Query(None, max_length=40), user: dict = Depends(require("analytics.view"))):
+    """Lab results counted by test and flag. ``test`` and/or ``flag`` narrow the view:
+    neither → every test broken down by flag; flag only → each test's count for that flag;
+    test only → that test's flag distribution; both → a single count."""
+    if "lab_flags" not in analyses_for_role(user["role"]):
+        deny(request, user, "labs:flag-summary", "Laboratory results are not part of your workspace.")
+    h = _hospital()
+    policy = data_policy(user)
+    try:
+        r = run_sql(h, f"SELECT {LAB_TEST_NAME}, r.flag, COUNT(*) AS results FROM lab_results r "
+                       "LEFT JOIN lab_test_catalog c ON c.test_code = r.test_code GROUP BY 1, 2", policy, max_rows=5000)
+    except SQLValidationError as e:
+        if e.code == "restricted":
+            deny(request, user, "labs:flag-summary", "Laboratory results are not available to your role.")
+        raise HTTPException(400, str(e)) from e
+    counts = {(t, f or "Not recorded"): n for t, f, n in r.rows}
+    tests = sort_values("lab_test_catalog", "test_name", {t for t, _ in counts})
+    present = {f for _, f in counts}
+    flags = [f for f in FLAG_ORDER if f in present] + sort_values("lab_results", "flag", present - set(FLAG_ORDER))
+    if test is not None and test not in tests:
+        raise HTTPException(400, "Unknown laboratory test.")
+    if flag is not None and flag not in flags:
+        raise HTTPException(400, "Unknown result flag.")
+
+    if test and flag:
+        title, columns = f"{test} results flagged {flag}", ["test", "results"]
+        rows = [[test, counts.get((test, flag), 0)]]
+    elif test:
+        title, columns = f"{test} results by flag", ["flag", "results"]
+        rows = [[f, counts.get((test, f), 0)] for f in flags]
+    elif flag:
+        title, columns = f"{flag} results by test", ["test", "results"]
+        rows = sorted(([t, counts.get((t, flag), 0)] for t in tests), key=lambda x: -x[1])
+    else:
+        title, columns = "Lab results by test and flag", ["test", *flags]
+        rows = [[t, *(counts.get((t, f), 0) for f in flags)] for t in tests]
+    total = sum(n for (t, f), n in counts.items() if (not test or t == test) and (not flag or f == flag))
+    return {"tests": tests, "flags": flags, "test": test, "flag": flag, "title": title, "columns": columns,
+            "rows": rows, "total": total}

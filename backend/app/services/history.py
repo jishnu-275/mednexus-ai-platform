@@ -7,10 +7,9 @@ import json
 from app.db.appdb import get_appdb
 from app.lib import fuzzy
 
-DEFAULT_SETTINGS = {"nl_engine": "hybrid", "show_sql_by_default": False, "page_size": 25, "theme": "system",
+DEFAULT_SETTINGS = {"show_sql_by_default": False, "page_size": 25, "theme": "system",
                     "voice_input": True}
 ALLOWED_SETTINGS = {
-    "nl_engine": {"hybrid", "auto", "llm", "rules"},
     "show_sql_by_default": {True, False},
     "page_size": {10, 25, 50, 100},
     "theme": {"light", "dark", "system"},
@@ -50,11 +49,18 @@ def list_history(user_id: int | None, limit: int = 50, offset: int = 0, status: 
             rows = conn.execute(f"{select} LIMIT ?", (*params, FUZZY_CANDIDATES)).fetchall()
             scored = [(fuzzy.score(search, r["question"]), r) for r in rows]
             matched = sorted([(s, r) for s, r in scored if s > 0], key=lambda x: (-x[0], -x[1]["id"]))
-            page = [{**dict(r), "match_score": s} for s, r in matched[offset: offset + limit]]
+            page = [{**_public(r), "match_score": s} for s, r in matched[offset: offset + limit]]
             return {"total": len(matched), "items": page, "search": "fuzzy"}
         total = conn.execute(f"SELECT COUNT(*) FROM query_history h{clause}", params).fetchone()[0]
         rows = conn.execute(f"{select} LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
-    return {"total": total, "items": [dict(r) for r in rows]}
+    return {"total": total, "items": [_public(r) for r in rows]}
+
+
+def _public(row) -> dict:
+    """History rows without the internal generator name (not shown to staff)."""
+    item = dict(row)
+    item.pop("engine", None)
+    return item
 
 
 def get_entry(entry_id: int) -> dict | None:
@@ -68,10 +74,7 @@ def stats(user_id: int | None) -> dict:
     with get_appdb().session() as conn:
         rows = conn.execute(f"SELECT status, COUNT(*) n FROM query_history {clause} GROUP BY status", params).fetchall()
         avg = conn.execute(f"SELECT ROUND(AVG(duration_ms)) FROM query_history {clause}", params).fetchone()[0]
-        engines = conn.execute(f"SELECT engine, COUNT(*) n FROM query_history {clause} GROUP BY engine",
-                               params).fetchall()
-    return {"by_status": {r["status"]: r["n"] for r in rows}, "avg_duration_ms": avg,
-            "by_engine": {(r["engine"] or "none"): r["n"] for r in engines}}
+    return {"by_status": {r["status"]: r["n"] for r in rows}, "avg_duration_ms": avg}
 
 
 def get_settings_for(user_id: int) -> dict:

@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.security.permissions import ALL_ROLES, EMPLOYEE_ROLES, PAGES, POLICIES, DataPolicy
+from app.security.permissions import ALL_ROLES, PAGES, POLICIES, DataPolicy
 from tests.conftest import PASSWORD, login_client
 
 ADMIN_ONLY = [("GET", "/api/admin/users"), ("GET", "/api/admin/uploads"), ("GET", "/api/system/status"),
@@ -223,17 +223,23 @@ def _register(anon, email):
 
 
 @pytest.mark.parametrize("start,new", [("DOCTOR", "NURSE"), ("NURSE", "STAFF"), ("ANALYST", "DOCTOR")])
-def test_admin_changes_employee_roles(client_for, anon, start, new):
+def test_no_one_can_change_roles(client_for, start, new):
+    """Roles are fixed at account creation: the administrator cannot change them either."""
+    from app.db.appdb import get_appdb
     from app.services import users
     email = f"rc-{start.lower()}-{new.lower()}@example.org"
     u = users.create_user("Role Change", email, PASSWORD, start, source="test")
     c = login_client(email)
     admin = client_for("ADMIN")
     r = admin.mutate("PATCH", f"/api/admin/users/{u['id']}", json={"role": new})
-    assert r.status_code == 200 and r.json()["user"]["role"] == new
-    assert c.get("/api/auth/me").status_code == 401  # stale session revoked
-    me = login_client(email).get("/api/auth/me").json()
-    assert me["user"]["role"] == new and me["pages"] == PAGES[new]
+    assert r.status_code == 403 and "cannot be changed" in r.text
+    me = c.get("/api/auth/me")  # unchanged role, session untouched
+    assert me.status_code == 200 and me.json()["user"]["role"] == start and me.json()["pages"] == PAGES[start]
+    with get_appdb().session() as conn:
+        ev = conn.execute("SELECT outcome FROM audit_events WHERE action='ROLE_CHANGE' ORDER BY id DESC LIMIT 1").fetchone()
+    assert ev[0] == "denied"
+    # Other account changes still work.
+    assert admin.mutate("PATCH", f"/api/admin/users/{u['id']}", json={"is_active": False}).json()["user"]["is_active"] == 0
 
 
 def test_admin_cannot_promote_employee_to_admin(client_for, anon):
@@ -251,9 +257,9 @@ def test_admin_cannot_promote_employee_to_admin(client_for, anon):
         assert admin.mutate("PATCH", f"/api/admin/users/{c.user['id']}", json={"role": bogus}).status_code in {400, 403}
 
 
-def test_assignable_roles_exclude_admin(client_for):
-    roles = [r["value"] for r in client_for("ADMIN").get("/api/admin/users").json()["assignable_roles"]]
-    assert roles == EMPLOYEE_ROLES and "ADMIN" not in roles
+def test_user_list_offers_no_role_choices(client_for):
+    body = client_for("ADMIN").get("/api/admin/users").json()
+    assert "assignable_roles" not in body and body["users"]
 
 
 def test_admin_accounts_are_protected(client_for):
@@ -263,7 +269,7 @@ def test_admin_accounts_are_protected(client_for):
     assert admin.mutate("PATCH", f"/api/admin/users/{other['id']}", json={"role": "DOCTOR"}).status_code == 403
     assert admin.mutate("PATCH", f"/api/admin/users/{other['id']}", json={"is_active": False}).status_code == 403
     assert admin.mutate("POST", f"/api/admin/users/{other['id']}/reset-password").status_code == 403
-    assert admin.mutate("PATCH", f"/api/admin/users/{admin.user['id']}", json={"role": "ANALYST"}).status_code == 409
+    assert admin.mutate("PATCH", f"/api/admin/users/{admin.user['id']}", json={"role": "ANALYST"}).status_code == 403
     listed = {u["id"]: u for u in admin.get("/api/admin/users").json()["users"]}
     assert listed[other["id"]]["protected"] is True
     login_client("second.admin@example.org")  # CLI-provisioned admin can sign in

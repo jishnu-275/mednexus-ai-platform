@@ -53,15 +53,16 @@ def test_audit_api_is_admin_only(client_for):
     assert client_for("ADMIN").get("/api/audit?q=ACCESS_DENIED").json()["total"] >= 1
 
 
-def test_role_change_audit_is_readable(client_for):
+def test_refused_role_change_audit_is_readable(client_for):
     from app.services import users
     u = users.create_user("Audit Target", "audit.target@example.org", "Str0ng!Passw0rd", "DOCTOR", source="test")
     admin = client_for("ADMIN")
-    admin.mutate("PATCH", f"/api/admin/users/{u['id']}", json={"role": "NURSE"})
+    assert admin.mutate("PATCH", f"/api/admin/users/{u['id']}", json={"role": "NURSE"}).status_code == 403
     ev = admin.get("/api/audit?action=ROLE_CHANGE").json()["items"][0]
-    assert ev["details"]["previous_role"] == "DOCTOR" and ev["details"]["new_role"] == "NURSE"
+    assert ev["outcome"] == "denied"
+    assert ev["details"]["previous_role"] == "DOCTOR" and ev["details"]["requested_role"] == "NURSE"
     assert ev["details"]["target_email"] == "audit.target@example.org"
-    assert "DOCTOR" in ev["description"] and "NURSE" in ev["description"]
+    assert "DOCTOR" in ev["description"] and "NURSE" in ev["description"] and "denied" in ev["description"]
 
 
 def test_audit_details_contain_no_patient_rows(client_for):
@@ -69,4 +70,4 @@ def test_audit_details_contain_no_patient_rows(client_for):
     c.mutate("POST", "/api/query/ask", json={"question": "list allergies severe"})
     with get_appdb().session() as conn:
         d = conn.execute("SELECT details FROM audit_events WHERE action = 'QUERY_RUN' ORDER BY id DESC LIMIT 1").fetchone()[0]
-    assert "PAT0" not in d  # only metadata (engine, tables, row count)
+    assert "PAT0" not in d  # only metadata (tables, row count)

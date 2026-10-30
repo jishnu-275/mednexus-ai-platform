@@ -163,8 +163,8 @@ def test_model_unavailable_falls_back_transparently(hosp, monkeypatch, model_ena
                                                             "model": "x", "detail": "Ollama not reachable"})
     r = run_question("no-show rate by booking channel and weekday", hosp, ADMIN, engine_pref="auto")
     assert r.engine in {"rule-based-fallback", None}
-    if r.engine:
-        assert r.engine_detail.startswith("Rule-based") and any("fallback" in w for w in r.warnings)
+    shown = " ".join([*r.warnings, r.error or "", (r.clarification or {}).get("message", "")]).lower()
+    assert "ollama" not in shown and "model" not in shown  # internals never reach the user
 
 
 def test_invalid_model_sql_is_rejected_and_repaired(hosp, monkeypatch, model_enabled):

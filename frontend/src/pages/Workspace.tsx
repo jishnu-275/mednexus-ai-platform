@@ -5,6 +5,7 @@ import { BedDouble, Search, Stethoscope, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { LabResultsPanel } from "../components/LabResults";
 import { AccessDenied } from "../components/Layout";
 import { RecordsTable, type TableDetail } from "../components/RecordsTable";
 import { Alert, Badge, Button, Card, DataTable, EmptyState, PageHeader, Spinner, Tabs, cx } from "../components/ui";
@@ -16,10 +17,12 @@ import { StatTile } from "./Dashboard";
 import { SchemaView } from "./DataExplorer";
 
 interface PageData {
-  id: string; title: string; description: string; kind: string; notes: string[];
-  tables: { name: string; accessible: boolean; row_count?: number; row_filtered?: boolean; quality_notes?: string[] }[];
+  id: string; title: string; description: string; kind: string;
+  tables: { name: string; accessible: boolean; row_count?: number; row_filtered?: boolean }[];
   metrics: any[]; analyses: { id: string; title: string; available: boolean }[]; can_export: boolean;
 }
+
+const LAB_FLAGS = "lab_flags";
 
 function usePage(page: string) {
   return useApi<PageData>(`/api/workspace/pages/${page}`);
@@ -48,7 +51,6 @@ function TableTabs({ tables }: { tables: PageData["tables"] }) {
       )}
       {detail.error ? <Alert tone="bad">{detail.error.message}</Alert> : !detail.data ? <Spinner /> : (
         <>
-          {detail.data.quality_notes.map((n) => <Alert key={n} tone="warn" title="Data-quality note" className="mb-3">{n}</Alert>)}
           {view === "records"
             ? <RecordsTable detail={detail.data} pageSize={settings.data?.settings.page_size ?? 25} />
             : <SchemaView detail={detail.data} />}
@@ -64,6 +66,7 @@ function PageShell({ page, children }: { page: string; children?: React.ReactNod
   useDocumentTitle(title);
   const { data, error, loading } = usePage(page);
   if (error?.status === 403) return <AccessDenied message={error.message} />;
+  const cards = (data?.analyses ?? []).filter((a) => a.available && a.id !== LAB_FLAGS);
   return (
     <>
       <PageHeader icon={PAGE_DEFS[page]?.icon} title={title} description={data?.description} />
@@ -71,14 +74,15 @@ function PageShell({ page, children }: { page: string; children?: React.ReactNod
       {loading && !data && <Spinner />}
       {data && (
         <div className="space-y-6">
-          {data.notes.map((n) => <Alert key={n} tone="info">{n}</Alert>)}
           {data.metrics.length > 0 && (
             <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">{data.metrics.map((m) => <StatTile key={m.id} m={m} />)}</div>
           )}
           {children}
-          {data.analyses.filter((a) => a.available).length > 0 && (
+          {/* The interactive test/flag view replaces the static "lab results by flag" chart. */}
+          {data.analyses.some((a) => a.id === LAB_FLAGS && a.available) && <LabResultsPanel />}
+          {cards.length > 0 && (
             <div className="grid gap-6 lg:grid-cols-2">
-              {data.analyses.filter((a) => a.available).map((a) => <AnalysisCard key={a.id} id={a.id} canExport={data.can_export} />)}
+              {cards.map((a) => <AnalysisCard key={a.id} id={a.id} canExport={data.can_export} />)}
             </div>
           )}
           {page !== "clinical.patients" && page !== "care.inpatients" && <TableTabs tables={data.tables} />}

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from app.db.hospital import DATA_QUALITY_NOTES, get_hospital
+from app.db.hospital import get_hospital
 from app.lib.ordering import sort_values
 from app.security.deps import data_policy, deny, require
 from app.security.permissions import TABLE_GROUPS
@@ -68,10 +68,8 @@ def tables(user: dict = Depends(require("explorer.browse"))):
             continue
         out.append({"name": t.name, "group": _group_of(t.name), "row_count": _row_count(h, policy, t),
                     "column_count": len([c for c in t.columns if policy.can_read_column(t.name, c.name)]),
-                    "hidden_column_count": len(policy.denied_columns(t.name)),
-                    "has_quality_notes": t.name in DATA_QUALITY_NOTES})
-    return {"tables": sorted(out, key=lambda x: (x["group"].lower(), x["name"].lower())), "hidden_table_count": hidden,
-            "source": "working copy of the supplied database (read-only for queries)"}
+                    "hidden_column_count": len(policy.denied_columns(t.name))})
+    return {"tables": sorted(out, key=lambda x: (x["group"].lower(), x["name"].lower())), "hidden_table_count": hidden}
 
 
 @router.get("/tables/{name}")
@@ -101,7 +99,7 @@ def table_detail(name: str, request: Request, user: dict = Depends(require("reco
     return {"name": t.name, "group": _group_of(t.name), "row_count": _row_count(h, policy, t),
             "primary_key": t.primary_key if policy.can_read_column(t.name, t.primary_key or "") else None,
             "columns": cols, "hidden_column_count": len(policy.denied_columns(t.name)),
-            "row_filtered": filtered, "referenced_by": incoming, "quality_notes": DATA_QUALITY_NOTES.get(t.name, [])}
+            "row_filtered": filtered, "referenced_by": incoming}
 
 
 @router.get("/tables/{name}/rows")

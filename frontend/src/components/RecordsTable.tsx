@@ -14,7 +14,7 @@ export interface Column {
 }
 export interface TableDetail {
   name: string; group: string; row_count: number; primary_key: string | null; columns: Column[]; hidden_column_count: number;
-  row_filtered: boolean; referenced_by: { from_table: string; from_column: string; to_column: string }[]; quality_notes: string[];
+  row_filtered: boolean; referenced_by: { from_table: string; from_column: string; to_column: string }[];
 }
 
 const OPS = [

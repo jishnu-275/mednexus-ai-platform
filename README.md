@@ -116,9 +116,10 @@ joins, and every inferred relationship is tested for orphans.
 **Known data-quality issue.** Sodium's `test_code` is NULL in the SQLite file. The source CSV
 uses the code `NA`, which was read as a missing value when the database was built. As a result
 281 `lab_orders` and 332 `lab_results` rows have a NULL `test_code`, and joins to
-`lab_test_catalog` exclude Sodium. The app surfaces this in the explorer, in query warnings and
-in the model prompt. It does not "fix" the data silently. The importer parses CSV as raw text,
-so `NA` stays `NA`.
+`lab_test_catalog` exclude Sodium. The data is not modified. Internally, the lab views label
+results without a code as *Sodium* (the only catalog test without one) and the note is passed to
+the question model's prompt. The app UI does **not** show data-quality notes to hospital staff.
+The importer parses CSV as raw text, so `NA` stays `NA`.
 
 ## 5. Running
 
@@ -137,6 +138,13 @@ cd mednexus-ai\backend
 
 Open <http://127.0.0.1:8010>. Interactive API docs are at <http://127.0.0.1:8010/docs>.
 
+**"Invalid email or password" on a fresh clone?** Accounts are stored in `var/mednexus_app.sqlite`,
+which is git-ignored on purpose (the repository never contains users or passwords). A new clone
+starts with an empty account database, so nobody can sign in until you run `create-admin` (or
+`seed-demo-users`) *on that machine*. Accounts and passwords are not shared between machines.
+The supplied hospital database is also not in the repository: place `Hospital_Compact_Varied.sqlite`
+in `data/original/` (or set `MEDNEXUS_ORIGINAL_DB`) before starting.
+
 **Frontend dev server (hot reload):** with the backend running on 8010,
 
 ```powershell
@@ -153,8 +161,8 @@ availability and account counts.
 ## 6. Tests
 
 ```powershell
-cd mednexus-ai\backend;  .venv\Scripts\python -m pytest          # 406 tests
-cd mednexus-ai\frontend; npm test; npm run lint; npm run typecheck; npm run build   # 20 tests
+cd mednexus-ai\backend;  .venv\Scripts\python -m pytest          # 423 tests
+cd mednexus-ai\frontend; npm test; npm run lint; npm run typecheck; npm run build   # 23 tests
 ```
 
 Backend tests use the real supplied database (read-only), with a per-session temporary working
@@ -192,7 +200,7 @@ One test calls the real local model and is skipped automatically if Ollama is un
 
 | Who | How |
 |---|---|
-| Administrator | **CLI only:** `python -m app.cli create-admin`. There are no built-in credentials. Admin accounts are protected: their role and status cannot be changed, and their password cannot be reset through the web UI or API. Recovery is with `python -m app.cli reset-password --email …`. |
+| Administrator | **CLI only:** `python -m app.cli create-admin`. There are no built-in credentials. Admin accounts are protected: their status cannot be changed and their password cannot be reset through the web UI or API. Recovery is with `python -m app.cli reset-password --email …`. |
 | Doctor / Nurse / Operations Staff / Analyst | **Invitation:** Users & Roles → *Employee invitations* (or *Employee Invitations* in the nav). The admin enters name, hospital email, employee ID, department, designation and role. The employee opens the link, sees their bound details (read-only), and creates their own password. |
 | Analyst (public) | Self-registration on `/register` always creates an **ANALYST** account. A `role` sent in the request is ignored and audited. Registration can be set to `open`, `approval` or `disabled` in *System Settings*. |
 
@@ -211,7 +219,7 @@ Invitation security:
 Email delivery (`backend/.env`):
 
 * `MEDNEXUS_EMAIL_MODE=dev` (default) sends nothing. The message is written to `var/outbox/`,
-  and the admin sees the link labelled **"Development mode — no email was sent"**.
+  and the admin sees the link labelled **"No email was sent"**, to share with the employee.
 * `MEDNEXUS_EMAIL_MODE=smtp` sends via `MEDNEXUS_SMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`,
   `_FROM`, with `_STARTTLS`/`_SSL` options. Set `MEDNEXUS_PUBLIC_BASE_URL` to the address
   employees will open.
@@ -221,11 +229,24 @@ Temporary passwords: an admin can issue one for an existing employee account. Th
 open only *Profile & Settings* until they change it, and is then taken to their dashboard.
 Invited employees choose their own password and are not forced to change it.
 
-Role changes: the role dropdown offers only Doctor, Nurse, Operations Staff and Analyst. Every
-change needs a confirmation dialog showing the employee, the current role and the new role;
-Cancel restores the dropdown. The API rejects `ADMIN`, unknown or empty roles, and any change to
-an admin account. A successful change revokes the target's sessions and is audited with the
-previous role, the new role and the actor.
+**Roles are fixed.** An account keeps the role it was created with (by invitation, self-registration
+or the CLI). No one, administrators included, can change a role afterwards: *Users & Roles* shows
+the role as a read-only label, and `PATCH /api/admin/users/{id}` refuses any `role` change with
+**403**. Each refused attempt is audited (`ROLE_CHANGE`, outcome `denied`) with the actor, the
+target, the current role and the requested role. If someone needs a different role, invite them
+again under that role.
+
+### What hospital staff see
+
+The UI is written for hospital employees, so internal details stay out of it:
+
+* The question engine and model are never named. Query responses, history and audit details
+  don't include the generator, and there is no engine choice in Settings. `python -m app.cli status`
+  still reports model availability for IT staff.
+* *System Settings* shows only the editable hospital settings, plus a plain *Service status*
+  (records available, integrity check passed, how invitations are delivered). It shows no file
+  paths, checksums, mail-server or security configuration.
+* Data-quality notes are not shown in the explorer, workspace pages or query results.
 
 ### Permission matrix (enforced in `app/security/permissions.py`)
 
@@ -267,8 +288,16 @@ column read.
 
 *Assigned patients:* the hospital database records no nurse-to-patient assignment, and app
 accounts are not linked to staff records. The Nurse workspace therefore shows **Current
-Inpatients** (admitted and not yet discharged, as of now), and says so on the page. No
-assignments are invented.
+Inpatients** (admitted and not yet discharged, as of now). No assignments are invented.
+
+*Laboratory results by test and flag* (Doctor and Nurse *Laboratory Results* pages, and the
+Clinical tab of the Admin/Doctor/Analyst analytics pages): two dropdowns, **Test** and **Flag**,
+narrow one server-side summary (`GET /api/labs/flag-summary?test=&flag=`). With neither chosen,
+every test is shown as a stacked bar of its flags. Choosing a flag shows how many results each
+test has with that flag (for example, *how many are High for each test*). Choosing a test shows
+that test's flag distribution, and choosing both gives a single count. Values are checked against
+the lists the server returns, and the endpoint follows the role's lab-data permissions
+(Operations Staff get 403).
 
 ## 8. Natural-language → SQL pipeline
 

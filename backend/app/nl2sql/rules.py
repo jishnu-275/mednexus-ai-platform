@@ -470,7 +470,7 @@ def _generate(question: str, catalog: SchemaCatalog, policy: DataPolicy, link: L
             notes.append(f"Filter: {col} = {' or '.join(pos)}")
         filtered_cols += 1
     if filtered_cols >= 2 and re.search(r"\bor\b", q):
-        issues.append("Conditions joined by OR across different fields are not supported by the rule engine.")
+        issues.append("Conditions joined by OR across different fields are not supported yet.")
 
     between = BETWEEN_YEARS_RE.search(q)
     drange = DATE_RANGE_RE.search(q)
@@ -528,7 +528,7 @@ def _generate(question: str, catalog: SchemaCatalog, policy: DataPolicy, link: L
             conflict = True
         else:
             issues.append("Multiple sort instructions (" + ", ".join(f"'{s.phrase}'" for s in sorts) +
-                          ") are not supported by the rule engine.")
+                          ") are not supported yet.")
     bottom = bool(top_m and re.match(r"(lowest|smallest|bottom)", top_m.group(0)))
     rank_desc = bool(top_word or (top_m and not bottom))
     rank_asc = bool(least_word or bottom)

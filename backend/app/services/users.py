@@ -8,7 +8,7 @@ import string
 
 from app.db.appdb import get_appdb
 from app.security.passwords import hash_password, password_problems
-from app.security.permissions import ALL_ROLES, EMPLOYEE_ROLES
+from app.security.permissions import ALL_ROLES
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 EMPLOYEE_ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9\-_/]{1,31}$")
@@ -117,18 +117,17 @@ def update_user(user_id: int, *, role: str | None = None, is_active: bool | None
     user = get_user(user_id)
     if not user:
         raise UserError("User not found.", status=404)
-    if acting_user_id == user_id and (is_active is False or (role is not None and role != user["role"])):
-        raise UserError("You cannot change your own role or deactivate your own account.", status=409)
-    if role is not None and role not in EMPLOYEE_ROLES:
-        # Covers the escalation path (employee -> ADMIN) and unknown roles alike.
-        raise UserError("Role must be one of Doctor, Nurse, Operations Staff or Analyst. Administrator "
-                        "accounts are provisioned only with the command-line tool.", "role", 403)
-    if user["role"] == "ADMIN" and ((role is not None and role != "ADMIN") or is_active is not None):
-        raise UserError("Administrator accounts are protected: their role and status cannot be changed here.",
+    if role is not None and role != user["role"]:
+        # Roles are fixed when the account is created (invitation or CLI). Nobody — administrators
+        # included — can change a role afterwards; this also closes every escalation path.
+        raise UserError("Roles cannot be changed. An account keeps the role it was created with; invite the "
+                        "employee again with the correct role if needed.", "role", 403)
+    if acting_user_id == user_id and is_active is False:
+        raise UserError("You cannot deactivate your own account.", status=409)
+    if user["role"] == "ADMIN" and is_active is not None:
+        raise UserError("Administrator accounts are protected: their status cannot be changed here.",
                         "role", 403)
     sets, params = [], []
-    if role is not None:
-        sets.append("role = ?"); params.append(role)
     if is_active is not None:
         sets.append("is_active = ?"); params.append(int(is_active))
     if full_name is not None:

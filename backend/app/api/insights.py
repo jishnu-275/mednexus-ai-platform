@@ -13,7 +13,6 @@ from pydantic import BaseModel, Field
 from app.config import get_settings
 from app.db.appdb import get_appdb
 from app.db.hospital import get_hospital
-from app.nl2sql import llm
 from app.nl2sql.rules import _label_column
 from app.lib.ordering import sort_values
 from app.security.deps import client_ip, data_policy, deny, require
@@ -66,10 +65,10 @@ def dashboard(user: dict = Depends(require("dashboard.view"))):
     if has_capability(user["role"], "system.status"):
         out["system"] = system_snapshot()
         with get_appdb().session() as conn:
-            out["recent_audit"] = [dict(r) for r in conn.execute(
-                "SELECT id, ts, actor_email, action, outcome, target FROM audit_events ORDER BY id DESC LIMIT 8")]
-            out["recent_admin_activity"] = [dict(r) for r in conn.execute(
-                "SELECT id, ts, actor_email, action, outcome, target FROM audit_events WHERE action IN "
+            out["recent_audit"] = [_readable_event(r) for r in conn.execute(
+                "SELECT id, ts, actor_email, action, outcome, target, details FROM audit_events ORDER BY id DESC LIMIT 8")]
+            out["recent_admin_activity"] = [_readable_event(r) for r in conn.execute(
+                "SELECT id, ts, actor_email, action, outcome, target, details FROM audit_events WHERE action IN "
                 "('ROLE_CHANGE','USER_ACTIVATE','USER_DEACTIVATE','PASSWORD_RESET','INVITATION_CREATE',"
                 "'INVITATION_REVOKE','INVITATION_RESEND','IMPORT_COMMIT','SETTINGS_SYSTEM_UPDATE','USER_CREATE') "
                 "ORDER BY id DESC LIMIT 8")]
@@ -306,19 +305,13 @@ def audit_list(user: dict = Depends(require("audit.view_all")),
                             (*params, limit, offset)).fetchall()
         actions = [r[0] for r in conn.execute("SELECT DISTINCT action FROM audit_events ORDER BY 1")]
         outcomes = [r[0] for r in conn.execute("SELECT DISTINCT outcome FROM audit_events ORDER BY 1")]
-    items = []
-    for r in rows:
-        d = dict(r)
-        d["details"] = json.loads(d["details"] or "{}")
-        d["description"] = describe_event(d)
-        items.append(d)
+    items = [_readable_event(r) for r in rows]
     return {"total": total, "items": items, "actions": actions, "outcomes": outcomes,
             "integrity": audit.verify_chain()}
 
 
 # --------------------------------------------------------------------------- settings
 class SettingsIn(BaseModel):
-    nl_engine: str | None = None
     show_sql_by_default: bool | None = None
     page_size: int | None = None
     theme: str | None = None
@@ -338,8 +331,7 @@ def get_user_settings(user: dict = Depends(require("dashboard.view"))):
                        "restricted_columns": {t: sorted(c) for t, c in p.denied_columns.items()},
                        "row_filters": dict(p.row_filters),
                        "table_count": len(p.tables), "pages": [PAGE_DEFS[x].title for x in PAGES[acct["role"]]]},
-            "server": {"nl_engine": get_settings().nl_engine,
-                       "registration_mode": app_settings.get("registration_mode")}}
+            "server": {"registration_mode": app_settings.get("registration_mode")}}
 
 
 @router.patch("/settings")
@@ -360,22 +352,19 @@ def roles(user: dict = Depends(require("dashboard.view"))):
 
 # --------------------------------------------------------------------------- system
 def system_snapshot() -> dict:
+    """Plain-language status for administrators. Technical details (file paths, checksums, the
+    question-answering engine) are deliberately left out; ``python -m app.cli status`` shows them."""
     h = get_hospital()
-    s = get_settings()
-    info = {"database": {"available": h.available, "error": h.error,
-                         "original_path": str(h.original_path) if h.original_path else None,
-                         "original_sha256": h.original_sha256, "working_path": str(h.working_path),
-                         "tables": len(h.catalog.tables) if h.catalog else 0},
-            "model": llm.status(), "nl_engine": s.nl_engine}
+    info = {"records_available": False, "integrity_verified": None}
     if h.available:
-        info["database"]["original_unchanged"] = h.verify_original_unchanged()
+        info["integrity_verified"] = h.verify_original_unchanged()
         try:
             conn = h.connect_readonly()
             conn.execute("SELECT 1").fetchone()
             conn.close()
-            info["database"]["connectivity"] = "ok"
-        except Exception as e:  # noqa: BLE001 - reported, not raised
-            info["database"]["connectivity"] = f"error: {type(e).__name__}"
+            info["records_available"] = True
+        except Exception:  # noqa: BLE001 - reported as unavailable, not raised
+            info["records_available"] = False
     with get_appdb().session() as conn:
         info["accounts"] = {r["role"]: r["n"] for r in conn.execute(
             "SELECT role, COUNT(*) n FROM users WHERE is_active = 1 GROUP BY role")}
@@ -398,15 +387,9 @@ class SystemSettingsIn(BaseModel):
 @router.get("/admin/system")
 def system_settings(_: dict = Depends(require("system.settings"))):
     s = get_settings()
+    emails_sent = s.email_mode == "smtp" and bool(s.smtp_host)
     return {"settings": app_settings.all_settings(), "status": system_snapshot(),
-            "email": {"mode": s.email_mode, "smtp_host": s.smtp_host if s.email_mode == "smtp" else None,
-                      "from": s.smtp_from, "configured": s.email_mode != "smtp" or bool(s.smtp_host),
-                      "public_base_url": s.public_base_url},
-            "security": {"session_hours": s.session_hours, "cookie_secure": s.cookie_secure,
-                         "login_max_failures": s.login_max_failures, "query_timeout_seconds": s.query_timeout_seconds,
-                         "max_result_rows": s.max_result_rows},
-            "environment_note": "Email, security and model settings come from environment variables "
-                                "(backend/.env) and require a restart to change."}
+            "invitation_delivery": "email" if emails_sent else "on_screen"}
 
 
 @router.patch("/admin/system/settings")
@@ -439,6 +422,22 @@ EVENT_TEXT = {
 }
 
 
+# Server-side tools record their actor as "cli"; staff see who did it, not how.
+ACTOR_LABELS = {"cli": "IT administrator"}
+
+
+def _readable_event(row) -> dict:
+    """An audit row as shown to administrators: parsed details, a plain description and a readable
+    actor. Display only — the stored, hash-chained event is unchanged."""
+    d = dict(row)
+    d["details"] = json.loads(d.get("details") or "{}")
+    d["details"].pop("engine", None)  # internal generator name is not shown (older events stored it)
+    d["details"].pop("via", None)
+    d["actor_email"] = ACTOR_LABELS.get(d.get("actor_email"), d.get("actor_email"))
+    d["description"] = describe_event(d)
+    return d
+
+
 def describe_event(e: dict) -> str:
     d = e.get("details") or {}
     base = EVENT_TEXT.get(e["action"], e["action"].replace("_", " ").title())
@@ -446,11 +445,11 @@ def describe_event(e: dict) -> str:
         to = d.get("new_role") or d.get("requested_role")
         return f"{base}: {d.get('target_email')} {d['previous_role']} → {to}" + \
             ("" if e["outcome"] == "success" else f" ({e['outcome']})")
-    if e["action"].startswith("INVITATION_") and d.get("email"):
-        return f"{base}: {d['email']} as {d.get('role', '?')}"
+    if (e["action"].startswith("INVITATION_") or e["action"] == "USER_CREATE") and d.get("email"):
+        return f"{base}: {d['email']} as {ROLE_LABELS.get(d.get('role'), d.get('role', '?'))}"
     if e["action"] == "QUERY_RUN":
         tables = ", ".join(d.get("tables") or []) or "no tables"
-        return f"{base} ({d.get('engine') or 'no engine'}) on {tables}: {d.get('row_count') or 0} rows"
+        return f"{base} on {tables}: {d.get('row_count') or 0} rows"
     if e["action"] == "ACCESS_DENIED":
         return f"{base}: {e.get('target') or d.get('path')}"
     if e["action"] == "LOGIN" and e["outcome"] != "success":

@@ -22,10 +22,10 @@ function DeliveryNotice({ delivery, link, onDone }: { delivery: Delivery; link?:
   const [copied, setCopied] = useState(false);
   if (delivery.status === "sent") return <Alert tone="good" title="Invitation email sent">{delivery.detail}</Alert>;
   if (delivery.status === "failed") {
-    return <Alert tone="bad" title="Invitation created, but the email was NOT delivered">{delivery.detail} Fix the email settings and use Resend.</Alert>;
+    return <Alert tone="bad" title="Invitation created, but the email was NOT delivered">{delivery.detail} Use Resend to try again.</Alert>;
   }
   return (
-    <Alert tone="warn" title="Development mode — no email was sent">
+    <Alert tone="warn" title="No email was sent">
       <p>{delivery.detail} Share this single-use link with the employee through a secure channel. It is shown only now.</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <code className="max-w-full break-all rounded bg-surface px-2 py-1 font-mono text-xs text-ink">{link}</code>
@@ -119,7 +119,7 @@ export function InvitationsPanel() {
                     <td className="td text-xs">{i.status === "accepted" ? `Accepted ${formatDateTime(i.accepted_at)}` : formatDateTime(i.expires_at)}</td>
                     <td className="td text-xs">
                       <Badge tone={i.delivery_status === "sent" ? "good" : i.delivery_status === "failed" ? "bad" : "warn"}>
-                        {i.delivery_status === "not_sent_dev" ? "not sent (dev)" : i.delivery_status ?? "—"}
+                        {i.delivery_status === "not_sent_dev" ? "link shared manually" : i.delivery_status === "sent" ? "emailed" : i.delivery_status === "failed" ? "email failed" : "—"}
                       </Badge>
                       <span className="block text-ink-muted">{i.send_count}× sent</span>
                     </td>

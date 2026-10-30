@@ -25,7 +25,7 @@ function AuthShell({ title, subtitle, children, footer }: { title: string; subti
         <div className="relative flex h-full flex-col justify-end p-12 text-nav-ink">
           <p className="max-w-md text-2xl font-semibold leading-snug text-white">Governed access to hospital data — every query validated, every action audited.</p>
           <ul className="mt-6 space-y-2 text-sm">
-            {["Read-only query execution with SQL shown for review", "Role-based access down to individual columns", "Local model — no patient data leaves the server"].map((t) => (
+            {["Read-only query execution with SQL shown for review", "Role-based access down to individual columns", "Patient data stays inside the hospital"].map((t) => (
               <li key={t} className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-[#7fe0d2]" />{t}</li>
             ))}
           </ul>

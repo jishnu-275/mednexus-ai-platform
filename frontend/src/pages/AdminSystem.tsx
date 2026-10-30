@@ -7,15 +7,25 @@ import { useApi, useDocumentTitle } from "../lib/hooks";
 
 interface Setting { key: string; label: string; type: "choice" | "int" | "text"; choices?: string[]; min?: number; max?: number;
   value: string | number; default: string | number; overridden: boolean; updated_at: string | null }
+interface SystemData {
+  settings: Setting[];
+  status: { records_available: boolean; integrity_verified: boolean | null };
+  invitation_delivery: "email" | "on_screen";
+}
+
+const CHOICE_LABEL: Record<string, string> = {
+  open: "Open — anyone can register as an Analyst", approval: "Approval — new Analyst accounts wait for an administrator",
+  disabled: "Off — employees join by invitation only",
+};
 
 export default function AdminSystem() {
   useDocumentTitle("System Settings");
-  const { data, loading, error, reload } = useApi<any>("/api/admin/system");
+  const { data, loading, error, reload } = useApi<SystemData>("/api/admin/system");
   const [values, setValues] = useState<Record<string, string | number>>({});
   const [msg, setMsg] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (data) setValues(Object.fromEntries(data.settings.map((s: Setting) => [s.key, s.value])));
+    if (data) setValues(Object.fromEntries(data.settings.map((s) => [s.key, s.value])));
   }, [data]);
 
   async function save() {
@@ -29,20 +39,19 @@ export default function AdminSystem() {
     } finally { setBusy(false); }
   }
 
-  const s = data?.status;
   return (
     <>
-      <PageHeader icon={Cog} title="System Settings" description="Application settings stored in the application database, plus read-only status and environment configuration." />
+      <PageHeader icon={Cog} title="System Settings" description="Hospital-wide settings for MEDNEXUS. Changes take effect immediately and are recorded in the audit trail." />
       {error && <Alert tone="bad">{error.message}</Alert>}
       {loading && !data ? <Spinner /> : data && (
         <div className="grid gap-6 lg:grid-cols-2">
-          <Card title="Application settings" subtitle="Changes take effect immediately and are audited.">
+          <Card title="Settings">
             <div className="grid max-w-md gap-4">
-              {data.settings.map((st: Setting) => (
+              {data.settings.map((st) => (
                 <div key={st.key}>
                   {st.type === "choice" ? (
                     <Select label={st.label} value={String(values[st.key] ?? "")} onChange={(e) => setValues({ ...values, [st.key]: e.target.value })}>
-                      {st.choices!.map((c) => <option key={c} value={c}>{c}</option>)}
+                      {st.choices!.map((c) => <option key={c} value={c}>{CHOICE_LABEL[c] ?? c}</option>)}
                     </Select>
                   ) : (
                     <>
@@ -51,27 +60,25 @@ export default function AdminSystem() {
                         value={values[st.key] ?? ""} onChange={(e) => setValues({ ...values, [st.key]: st.type === "int" ? Number(e.target.value) : e.target.value })} />
                     </>
                   )}
-                  <p className="mt-1 text-xs text-ink-muted">Default: {String(st.default)}{st.overridden && st.updated_at ? ` · changed ${formatDateTime(st.updated_at)}` : ""}</p>
+                  {st.overridden && st.updated_at && <p className="mt-1 text-xs text-ink-muted">Last changed {formatDateTime(st.updated_at)}</p>}
                 </div>
               ))}
               {msg && <Alert tone={msg.tone}>{msg.text}</Alert>}
               <div><Button icon={Save} loading={busy} onClick={save}>Save settings</Button></div>
             </div>
           </Card>
-          <Card title="System status">
-            <ul className="space-y-2 text-sm">
-              <li className="flex justify-between gap-2"><span className="text-ink-soft">Hospital database</span><Badge tone={s.database.connectivity === "ok" ? "good" : "bad"}>{s.database.connectivity ?? "unavailable"}</Badge></li>
-              <li className="flex justify-between gap-2"><span className="text-ink-soft">Original database integrity</span><Badge tone={s.database.original_unchanged ? "good" : "bad"}>{s.database.original_unchanged ? "unchanged" : "CHANGED"}</Badge></li>
-              <li className="flex justify-between gap-2"><span className="text-ink-soft">Language model</span><Badge tone={s.model.available ? "good" : "warn"}>{s.model.available ? s.model.model : "unavailable"}</Badge></li>
-              <li className="flex justify-between gap-2"><span className="text-ink-soft">Email delivery</span>
-                <Badge tone={data.email.mode === "smtp" && data.email.configured ? "good" : "warn"}>{data.email.mode === "smtp" ? `SMTP (${data.email.smtp_host ?? "not configured"})` : "development (not sent)"}</Badge></li>
-              <li className="flex justify-between gap-2"><span className="text-ink-soft">Invitation links</span><span className="break-all text-right text-ink">{data.email.public_base_url}</span></li>
-              <li className="flex justify-between gap-2"><span className="text-ink-soft">Session length</span><span className="text-ink">{data.security.session_hours} h</span></li>
-              <li className="flex justify-between gap-2"><span className="text-ink-soft">Secure cookies</span><span className="text-ink">{data.security.cookie_secure ? "on" : "off (HTTP)"}</span></li>
-              <li className="flex justify-between gap-2"><span className="text-ink-soft">Query limits</span><span className="text-ink">{data.security.query_timeout_seconds}s · {data.security.max_result_rows} rows</span></li>
+          <Card title="Service status">
+            <ul className="space-y-3 text-sm">
+              <li className="flex justify-between gap-2"><span className="text-ink-soft">Hospital records</span>
+                <Badge tone={data.status.records_available ? "good" : "bad"}>{data.status.records_available ? "Available" : "Unavailable"}</Badge></li>
+              <li className="flex justify-between gap-2"><span className="text-ink-soft">Records integrity check</span>
+                <Badge tone={data.status.integrity_verified ? "good" : "bad"}>{data.status.integrity_verified ? "Passed" : "Needs attention"}</Badge></li>
+              <li className="flex justify-between gap-2"><span className="text-ink-soft">Employee invitations</span>
+                <Badge tone={data.invitation_delivery === "email" ? "good" : "warn"}>{data.invitation_delivery === "email" ? "Sent by email" : "Link shown on screen"}</Badge></li>
             </ul>
-            <p className="mt-4 break-all text-xs text-ink-muted">Original: {s.database.original_path}<br />SHA-256 {s.database.original_sha256}</p>
-            <p className="mt-2 text-xs text-ink-muted">{data.environment_note}</p>
+            {!data.status.integrity_verified && data.status.records_available && (
+              <Alert tone="bad" className="mt-4">The hospital records may have been changed outside MEDNEXUS. Contact the IT team.</Alert>
+            )}
           </Card>
         </div>
       )}

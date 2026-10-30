@@ -8,7 +8,7 @@ import { formatDateTime } from "../lib/format";
 import { useApi, useDocumentTitle } from "../lib/hooks";
 import { applyTheme, type Theme } from "../lib/theme";
 
-interface Prefs { nl_engine: string; show_sql_by_default: boolean; page_size: number; theme: Theme; voice_input: boolean }
+interface Prefs { show_sql_by_default: boolean; page_size: number; theme: Theme; voice_input: boolean }
 
 function PasswordForm({ forced }: { forced: boolean }) {
   const { refresh } = useAuth();
@@ -108,7 +108,7 @@ export default function Settings() {
                 {Object.keys(data.access.restricted_columns).length > 0 && ` · hidden columns: ${Object.entries(data.access.restricted_columns).map(([t, c]) => `${t}.(${(c as string[]).join(", ")})`).join("; ")}`}
                 {Object.keys(data.access.row_filters ?? {}).length > 0 && ` · row limits on: ${Object.keys(data.access.row_filters).join(", ")}`}</p>
               <p className="mt-2 text-xs text-ink-muted">Workspace: {data.access.pages.join(" · ")}</p>
-              <p className="mt-2 text-xs text-ink-muted">Roles are assigned by administrators and cannot be changed here.</p>
+              <p className="mt-2 text-xs text-ink-muted">Your role was set when your account was created and cannot be changed.</p>
             </div>
           )}
         </Card>
@@ -117,14 +117,6 @@ export default function Settings() {
           <Card title="Preferences">
             {loading || !prefs ? <Spinner /> : error ? <Alert tone="bad">{error.message}</Alert> : (
               <div className="grid max-w-md gap-4">
-                <Select label="Question engine" value={prefs.nl_engine} onChange={(e) => setPrefs({ ...prefs, nl_engine: e.target.value })}
-                  disabled={data.server.nl_engine === "rules"}>
-                  <option value="hybrid">Hybrid — rule engine when certain, otherwise local AI (recommended)</option>
-                  <option value="auto">AI first — local model, rule engine as fallback</option>
-                  <option value="llm">AI only — local model</option>
-                  <option value="rules">Rules only — no AI model</option>
-                </Select>
-                {data.server.nl_engine === "rules" && <p className="-mt-2 text-xs text-ink-muted">The server has disabled the AI model; only the rule engine is available.</p>}
                 <Select label="Theme" value={prefs.theme} onChange={(e) => setPrefs({ ...prefs, theme: e.target.value as Theme })}>
                   <option value="system">Match system</option><option value="light">Light</option><option value="dark">Dark</option>
                 </Select>

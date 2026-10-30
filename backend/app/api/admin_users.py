@@ -1,9 +1,10 @@
 """User and role management (ADMIN only).
 
 New employees are onboarded through invitations (``api/invitations.py``); there is no endpoint
-that creates accounts with administrator-chosen passwords. Roles assignable here are the
-employee roles only — ADMIN accounts are provisioned with the CLI and are protected from
-role changes, deactivation and password resets through the API.
+that creates accounts with administrator-chosen passwords. A role is fixed when the account is
+created: no one, administrators included, can change it afterwards (attempts are refused and
+audited). ADMIN accounts are provisioned with the CLI and are also protected from deactivation
+and password resets through the API.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.security.deps import client_ip, require
-from app.security.permissions import EMPLOYEE_ROLES, ROLE_LABELS, policy_matrix
+from app.security.permissions import ROLE_LABELS, policy_matrix
 from app.security.sessions import revoke_user_sessions
 from app.services import audit, users
 from app.services.users import UserError
@@ -36,8 +37,7 @@ def list_users(_: dict = Depends(require("users.manage"))):
     for u in accounts:
         u["protected"] = u["role"] == "ADMIN"
         u["role_label"] = ROLE_LABELS[u["role"]]
-    return {"users": accounts, "assignable_roles": [{"value": r, "label": ROLE_LABELS[r]} for r in EMPLOYEE_ROLES],
-            "policies": policy_matrix()}
+    return {"users": accounts, "policies": policy_matrix()}
 
 
 @router.patch("/{user_id}")
@@ -57,15 +57,10 @@ def update_user(user_id: int, body: UpdateUserIn, request: Request, admin: dict 
                               "requested_role": requested_role, "requested_active": body.is_active,
                               "reason": str(e)})
         raise _err(e) from e
-    changes = {k: {"from": before[k], "to": user[k]} for k in ("role", "is_active", "full_name")
+    changes = {k: {"from": before[k], "to": user[k]} for k in ("is_active", "full_name")
                if before and before[k] != user[k]}
-    if "role" in changes or "is_active" in changes:
-        revoke_user_sessions(user_id)  # new permissions / deactivation take effect immediately
-    if "role" in changes:
-        audit.record("ROLE_CHANGE", "success", user=admin, ip=client_ip(request), target=f"user:{user_id}",
-                     details={"target_email": user["email"], "previous_role": changes["role"]["from"],
-                              "new_role": changes["role"]["to"], "sessions_revoked": True})
     if "is_active" in changes:
+        revoke_user_sessions(user_id)  # deactivation takes effect immediately
         audit.record("USER_ACTIVATE" if user["is_active"] else "USER_DEACTIVATE", "success", user=admin,
                      ip=client_ip(request), target=f"user:{user_id}", details={"target_email": user["email"]})
     if "full_name" in changes:

@@ -45,7 +45,7 @@ def send(to: str, subject: str, text: str) -> DeliveryResult:
 
     if s.email_mode == "smtp":
         if not s.smtp_host:
-            return DeliveryResult("failed", "SMTP is selected but MEDNEXUS_SMTP_HOST is not configured.")
+            return DeliveryResult("failed", "Email sending is not set up on this server.")
         try:
             if s.smtp_ssl:
                 server = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=s.smtp_timeout_seconds,
@@ -60,13 +60,13 @@ def send(to: str, subject: str, text: str) -> DeliveryResult:
                 refused = server.send_message(msg)
             if refused:
                 return DeliveryResult("failed", "The mail server refused the recipient.")
-            return DeliveryResult("sent", f"Accepted by {s.smtp_host} for delivery.")
+            return DeliveryResult("sent", "The email was handed to the mail server for delivery.")
         except (smtplib.SMTPException, OSError) as e:
-            return DeliveryResult("failed", f"Email could not be sent ({type(e).__name__}).")
+            return DeliveryResult("failed", "The email could not be sent. Try again later.")
 
     outbox = Path(s.outbox_dir)
     outbox.mkdir(parents=True, exist_ok=True)
     path = outbox / f"{uuid.uuid4().hex}.eml"
     path.write_bytes(bytes(msg))
     return DeliveryResult("not_sent_dev",
-                          f"Development mode: email NOT sent; message written to outbox ({path.name}).")
+                          "Email sending is not set up on this server, so no email was sent.")

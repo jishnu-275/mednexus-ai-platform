@@ -1,4 +1,4 @@
-import { Activity, ArrowRight, Cpu, Database, Lock, Mail, ShieldCheck, Upload, Users } from "lucide-react";
+import { Activity, ArrowRight, Database, Lock, Mail, ShieldCheck, Upload, Users } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { ChartCard, type AnalysisResult } from "../components/charts";
@@ -9,11 +9,11 @@ import { useApi, useDocumentTitle } from "../lib/hooks";
 import { PAGE_DEFS, pageLabel } from "../lib/pages";
 
 interface MetricResult { id: string; title: string; unit: string; description: string; status: string; value: number | null; message?: string }
-interface ActivityItem { id: number; ts: string; actor_email: string | null; action: string; outcome: string; target: string | null }
+interface ActivityItem { id: number; ts: string; actor_email: string | null; action: string; outcome: string; target: string | null; description: string }
 interface DashboardData {
   role: string; title: string; metrics: MetricResult[]; charts: AnalysisResult[]; table: AnalysisResult | null;
   data_period: { from: string; to: string; source: string } | null;
-  my_activity: { by_status: Record<string, number>; avg_duration_ms: number | null; by_engine: Record<string, number> };
+  my_activity: { by_status: Record<string, number>; avg_duration_ms: number | null };
   recent_queries: { id: number; question: string; status: string; created_at: string; row_count: number | null }[];
   dataset?: { tables: number; rows: number; total_tables: number };
   system?: any; recent_audit?: ActivityItem[]; recent_admin_activity?: ActivityItem[];
@@ -43,8 +43,8 @@ function ActivityList({ items }: { items: ActivityItem[] }) {
     <ul className="divide-y divide-line text-sm">
       {items.map((a) => (
         <li key={a.id} className="flex items-center justify-between gap-2 py-2">
-          <span className="min-w-0 truncate"><span className="font-medium text-ink">{a.action.replace(/_/g, " ").toLowerCase()}</span>{" "}
-            <span className="text-ink-muted">{a.actor_email ?? "system"}{a.target ? ` → ${a.target}` : ""}</span></span>
+          <span className="min-w-0 truncate" title={a.description}><span className="font-medium text-ink">{a.description}</span>{" "}
+            <span className="text-ink-muted">· {a.actor_email ?? "system"}</span></span>
           <Badge tone={a.outcome === "success" ? "good" : ["denied", "failed", "rejected"].includes(a.outcome) ? "bad" : "neutral"}>{a.outcome}</Badge>
         </li>
       ))}
@@ -54,7 +54,6 @@ function ActivityList({ items }: { items: ActivityItem[] }) {
 
 function AdminPanels({ data }: { data: DashboardData }) {
   const s = data.system;
-  const ok = s.database.available && s.database.connectivity === "ok";
   const roleRows = Object.entries(s.accounts as Record<string, number>).sort((a, b) => b[1] - a[1]);
   const active = roleRows.reduce((n, [, c]) => n + c, 0);
   const inv = data.invitations ?? {};
@@ -74,18 +73,15 @@ function AdminPanels({ data }: { data: DashboardData }) {
           <p className="mt-1 text-xs text-ink-muted">{imp.failed ?? 0} failed · {(imp.uploaded ?? 0) + (imp.previewed ?? 0)} in progress</p></div>
       </div>
       <div className="grid gap-6 lg:grid-cols-3">
-        <Card title="System status" subtitle="Live checks from the backend">
+        <Card title="Service status">
           <ul className="space-y-3 text-sm">
-            <li className="flex items-start justify-between gap-3"><span className="flex items-center gap-2 text-ink-soft"><Database className="h-4 w-4" />Hospital database</span>
-              <Badge tone={ok ? "good" : "bad"}>{ok ? "Connected" : "Unavailable"}</Badge></li>
-            <li className="flex items-start justify-between gap-3"><span className="flex items-center gap-2 text-ink-soft"><ShieldCheck className="h-4 w-4" />Original database integrity</span>
-              <Badge tone={s.database.original_unchanged ? "good" : "bad"}>{s.database.original_unchanged ? "Unchanged" : "Changed!"}</Badge></li>
-            <li className="flex items-start justify-between gap-3"><span className="flex items-center gap-2 text-ink-soft"><Cpu className="h-4 w-4" />Language model</span>
-              <Badge tone={s.model.available ? "good" : "warn"}>{s.model.available ? s.model.model : "Rule engine only"}</Badge></li>
+            <li className="flex items-start justify-between gap-3"><span className="flex items-center gap-2 text-ink-soft"><Database className="h-4 w-4" />Hospital records</span>
+              <Badge tone={s.records_available ? "good" : "bad"}>{s.records_available ? "Available" : "Unavailable"}</Badge></li>
+            <li className="flex items-start justify-between gap-3"><span className="flex items-center gap-2 text-ink-soft"><ShieldCheck className="h-4 w-4" />Records integrity check</span>
+              <Badge tone={s.integrity_verified ? "good" : "bad"}>{s.integrity_verified ? "Passed" : "Needs attention"}</Badge></li>
             <li className="flex items-start justify-between gap-3"><span className="flex items-center gap-2 text-ink-soft"><Upload className="h-4 w-4" />Imports</span>
               <span className="tabular-nums">{s.imports} committed</span></li>
           </ul>
-          <p className="mt-4 text-xs text-ink-muted">{s.database.tables} tables · engine mode “{s.nl_engine}”</p>
         </Card>
         <Card title="Role distribution" subtitle="Active accounts by role">
           {roleRows.length ? <VizChart columns={["role", "accounts"]} rows={roleRows} type="hbar" height={180} /> : <p className="text-sm text-ink-muted">No accounts.</p>}
