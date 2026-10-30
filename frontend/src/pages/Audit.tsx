@@ -1,76 +1,114 @@
-import { ChevronLeft, ChevronRight, ShieldAlert, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, Copy, Search, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Fragment, useState } from "react";
 import { qs } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
-import { Alert, Badge, Button, Card, PageHeader, Select, Spinner, Tabs } from "../components/ui";
-import { formatDateTime } from "../lib/format";
+import { Alert, Badge, Button, Card, PageHeader, Select, Spinner, cx } from "../components/ui";
+import { formatDateTime, humanize } from "../lib/format";
 import { useApi, useDebounced, useDocumentTitle } from "../lib/hooks";
+import { sortValues } from "../lib/options";
 
 interface Event { id: number; ts: string; actor_email: string | null; actor_role: string | null; action: string; target: string | null;
-  outcome: string; ip: string | null; details: Record<string, unknown> }
+  outcome: string; ip: string | null; details: Record<string, unknown>; description: string }
 const PAGE = 50;
 const tone = (o: string) => (o === "success" ? "good" : ["failed", "denied", "rejected", "locked"].includes(o) ? "bad" : "neutral");
 
+function DetailValue({ v }: { v: unknown }) {
+  if (v === null || v === undefined || v === "") return <span className="text-ink-muted">—</span>;
+  if (Array.isArray(v)) return <>{v.map(String).join(", ") || "—"}</>;
+  if (typeof v === "object") {
+    return (
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3">
+        {Object.entries(v as Record<string, unknown>).map(([k, x]) => (
+          <Fragment key={k}><dt className="text-ink-muted">{humanize(k)}</dt><dd className="break-all"><DetailValue v={x} /></dd></Fragment>
+        ))}
+      </dl>
+    );
+  }
+  return <>{String(v)}</>;
+}
+
 export default function Audit() {
   useDocumentTitle("Audit trail");
-  const { can } = useAuth();
-  const [scope, setScope] = useState<"mine" | "all">(can("audit.view_all") ? "all" : "mine");
   const [action, setAction] = useState("");
   const [outcome, setOutcome] = useState("");
+  const [role, setRole] = useState("");
   const [actor, setActor] = useState("");
+  const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
+  const [open, setOpen] = useState<number | null>(null);
+  const [copied, setCopied] = useState<number | null>(null);
   const a = useDebounced(actor);
-  const { data, loading, error } = useApi<{ total: number; items: Event[]; actions: string[]; integrity?: { valid: boolean; records: number; broken_at_id: number | null } }>(
-    `/api/audit${qs({ scope, action, outcome, actor: a, limit: PAGE, offset })}`);
+  const q = useDebounced(search);
+  const { data, loading, error } = useApi<{ total: number; items: Event[]; actions: string[]; outcomes: string[]; integrity: { valid: boolean; records: number; broken_at_id: number | null } }>(
+    `/api/audit${qs({ action, outcome, role, actor: a, q, limit: PAGE, offset })}`);
+  const reset = () => setOffset(0);
 
   return (
     <>
       <PageHeader icon={ShieldCheck} title="Audit trail"
-        description={can("audit.view_all")
-          ? "Append-only record of authentication, administration, query, export and import events across all users."
-          : "Your own security-relevant activity. Administrators can review the full audit trail."} />
-      {data?.integrity && (
-        data.integrity.valid ? (
-          <Alert tone="good" title="Integrity verified" className="mb-4">
-            All {data.integrity.records.toLocaleString()} records match their hash chain; none have been altered or removed.
-          </Alert>
-        ) : (
-          <Alert tone="bad" title="Integrity check failed" className="mb-4">The hash chain breaks at record #{data.integrity.broken_at_id}. Investigate immediately.</Alert>
-        )
-      )}
+        description="Append-only, hash-chained record of sign-ins, queries, exports, role changes, invitations, imports and denied access attempts." />
+      {data?.integrity && (data.integrity.valid ? (
+        <Alert tone="good" title="Integrity verified" className="mb-4">All {data.integrity.records.toLocaleString()} records match their hash chain; none have been altered or removed.</Alert>
+      ) : (
+        <Alert tone="bad" title="Integrity check failed" className="mb-4">The hash chain breaks at record #{data.integrity.broken_at_id}. Investigate immediately.</Alert>
+      ))}
       <Card>
-        <div className="mb-4 flex flex-wrap items-end gap-3">
-          {can("audit.view_all") && (
-            <Tabs label="Scope" value={scope} onChange={(v) => { setScope(v); setOffset(0); }} options={[{ value: "all", label: "All users" }, { value: "mine", label: "My activity" }]} />
-          )}
-          <Select label="Action" value={action} onChange={(e) => { setAction(e.target.value); setOffset(0); }} className="w-48">
-            <option value="">All actions</option>{data?.actions.map((x) => <option key={x}>{x}</option>)}
+        <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="relative">
+            <label htmlFor="audit-q" className="label">Search</label>
+            <Search className="pointer-events-none absolute bottom-2.5 left-3 h-4 w-4 text-ink-muted" aria-hidden />
+            <input id="audit-q" className="input pl-9" placeholder="Action, target, details" value={search} onChange={(e) => { setSearch(e.target.value); reset(); }} />
+          </div>
+          <Select label="Action" value={action} onChange={(e) => { setAction(e.target.value); reset(); }}>
+            <option value="">All actions</option>{sortValues(data?.actions ?? []).map((x) => <option key={x} value={x}>{humanize(x.toLowerCase())}</option>)}
           </Select>
-          <Select label="Outcome" value={outcome} onChange={(e) => { setOutcome(e.target.value); setOffset(0); }} className="w-36">
-            <option value="">Any</option>{["success", "failed", "denied", "rejected", "locked", "cannot_answer", "error"].map((x) => <option key={x}>{x}</option>)}
+          <Select label="Outcome" value={outcome} onChange={(e) => { setOutcome(e.target.value); reset(); }}>
+            <option value="">Any</option>{sortValues(data?.outcomes ?? []).map((x) => <option key={x} value={x}>{x}</option>)}
           </Select>
-          {scope === "all" && (
-            <div className="w-56"><label htmlFor="actor" className="label">Actor email</label>
-              <input id="actor" className="input" value={actor} onChange={(e) => { setActor(e.target.value); setOffset(0); }} /></div>
-          )}
+          <Select label="Actor role" value={role} onChange={(e) => { setRole(e.target.value); reset(); }}>
+            <option value="">Any</option>{["ADMIN", "ANALYST", "DOCTOR", "NURSE", "STAFF"].map((x) => <option key={x} value={x}>{x}</option>)}
+          </Select>
+          <div><label htmlFor="actor" className="label">Actor email</label>
+            <input id="actor" className="input" value={actor} onChange={(e) => { setActor(e.target.value); reset(); }} /></div>
         </div>
         {error && <Alert tone="bad">{error.message}</Alert>}
         {loading && !data ? <Spinner /> : (
           <div className="overflow-x-auto rounded-lg border border-line">
             <table className="min-w-full text-sm">
-              <thead><tr>{["Time", "Actor", "Action", "Target", "Outcome", "Details"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+              <thead><tr>{["", "Time", "Event", "Actor", "Outcome"].map((h, i) => <th key={i} className="th">{h}</th>)}</tr></thead>
               <tbody>
                 {data?.items.map((e) => (
-                  <tr key={e.id} className="align-top">
-                    <td className="td text-xs">{formatDateTime(e.ts)}</td>
-                    <td className="td text-xs">{e.actor_email ?? "—"}{e.actor_role && <span className="block text-ink-muted">{e.actor_role}</span>}</td>
-                    <td className="td font-mono text-xs">{e.action}</td>
-                    <td className="td text-xs text-ink-soft">{e.target ?? "—"}</td>
-                    <td className="td"><Badge tone={tone(e.outcome)}>{e.outcome === "denied" && <ShieldAlert className="h-3 w-3" />}{e.outcome}</Badge></td>
-                    <td className="td max-w-md whitespace-normal break-words font-mono text-[11px] text-ink-muted">
-                      {Object.keys(e.details).length ? JSON.stringify(e.details) : "—"}
-                    </td>
-                  </tr>
+                  <Fragment key={e.id}>
+                    <tr className={cx("cursor-pointer align-top hover:bg-raised/60", open === e.id && "bg-raised/60")}
+                      onClick={() => setOpen(open === e.id ? null : e.id)}>
+                      <td className="td w-8">
+                        <button aria-expanded={open === e.id} aria-label={`Details for event ${e.id}`} className="rounded focus-ring"
+                          onClick={(ev) => { ev.stopPropagation(); setOpen(open === e.id ? null : e.id); }}>
+                          {open === e.id ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                        </button>
+                      </td>
+                      <td className="td text-xs">{formatDateTime(e.ts)}</td>
+                      <td className="td whitespace-normal">
+                        <p className="text-ink">{e.description}</p>
+                        <p className="font-mono text-[11px] text-ink-muted">{e.action}</p>
+                      </td>
+                      <td className="td text-xs">{e.actor_email ?? "—"}{e.actor_role && <span className="block text-ink-muted">{e.actor_role}</span>}</td>
+                      <td className="td"><Badge tone={tone(e.outcome)}>{e.outcome === "denied" && <ShieldAlert className="h-3 w-3" />}{e.outcome}</Badge></td>
+                    </tr>
+                    {open === e.id && (
+                      <tr>
+                        <td />
+                        <td colSpan={4} className="border-b border-line px-3 pb-3 pt-1 text-xs">
+                          <div className="grid gap-3 rounded-lg bg-raised p-3 md:grid-cols-[1fr_auto]">
+                            <DetailValue v={{ event_id: e.id, timestamp: e.ts, target: e.target, ip_address: e.ip, ...e.details }} />
+                            <Button size="sm" variant="ghost" icon={Copy} onClick={() => {
+                              navigator.clipboard?.writeText(JSON.stringify({ ...e, description: undefined }, null, 2));
+                              setCopied(e.id);
+                            }}>{copied === e.id ? "Copied" : "Copy JSON"}</Button>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

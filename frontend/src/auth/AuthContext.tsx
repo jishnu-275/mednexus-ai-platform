@@ -8,25 +8,32 @@ export interface User {
   email: string;
   full_name: string;
   role: Role;
+  role_label: string;
   is_active: number;
   must_change_password: number;
   created_at: string;
   last_login_at: string | null;
+  employee_id: string | null;
+  department: string | null;
+  designation: string | null;
 }
 
 interface MePayload {
   user: User;
   csrf_token: string;
   capabilities: string[];
-  data_access: { description: string; deidentified: boolean };
+  pages: string[];
+  data_access: { description: string; deidentified: boolean; can_export: boolean };
 }
 
 interface AuthState {
   user: User | null;
   capabilities: string[];
+  pages: string[];
   dataAccess: MePayload["data_access"] | null;
   loading: boolean;
   can: (capability: string) => boolean;
+  canPage: (page: string) => boolean;
   login: (email: string, password: string) => Promise<User>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -80,9 +87,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user: me?.user ?? null,
       capabilities: me?.capabilities ?? [],
+      pages: me?.pages ?? [],
       dataAccess: me?.data_access ?? null,
       loading,
       can: (c: string) => !!me?.capabilities.includes(c),
+      canPage: (p: string) => !!me?.pages.includes(p),
       login,
       logout,
       refresh,
@@ -102,6 +111,6 @@ export const ROLE_LABEL: Record<Role, string> = {
   ADMIN: "Administrator",
   DOCTOR: "Doctor",
   NURSE: "Nurse",
-  STAFF: "Operations staff",
+  STAFF: "Operations Staff",
   ANALYST: "Analyst",
 };

@@ -1,6 +1,6 @@
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, Loader2, Lock, type LucideIcon } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, Eye, EyeOff, Info, Loader2, Lock, type LucideIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
-import { forwardRef, useId } from "react";
+import { forwardRef, useEffect, useId, useRef, useState } from "react";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -40,7 +40,7 @@ export function Card({ children, className, title, actions, subtitle }: {
   children: ReactNode; className?: string; title?: ReactNode; actions?: ReactNode; subtitle?: ReactNode;
 }) {
   return (
-    <section className={cx("card", className)}>
+    <section className={cx("card min-w-0", className)}>
       {(title || actions) && (
         <header className="flex flex-wrap items-start justify-between gap-2 border-b border-line px-4 py-3">
           <div className="min-w-0">
@@ -147,6 +147,90 @@ export const Field = forwardRef<
     </div>
   );
 });
+
+/** Password input with a show/hide toggle. Hidden by default; toggling never clears or stores the value. */
+export const PasswordField = forwardRef<
+  HTMLInputElement,
+  Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & { label: string; error?: string | null; hint?: ReactNode }
+>(function PasswordField({ label, error, hint, id, className, ...rest }, ref) {
+  const auto = useId();
+  const fid = id ?? auto;
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className={className}>
+      <label htmlFor={fid} className="label">{label}</label>
+      <div className="relative">
+        <input
+          ref={ref}
+          id={fid}
+          type={visible ? "text" : "password"}
+          aria-invalid={!!error}
+          aria-describedby={error ? `${fid}-err` : hint ? `${fid}-hint` : undefined}
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          className={cx("input pr-10", error && "border-bad focus:ring-bad/30 focus:border-bad")}
+          {...rest}
+        />
+        <button
+          type="button"
+          onClick={() => setVisible((v) => !v)}
+          aria-label={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+          aria-pressed={visible}
+          aria-controls={fid}
+          className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-ink-muted hover:text-ink focus-ring"
+        >
+          {visible ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+        </button>
+      </div>
+      {error ? (
+        <p id={`${fid}-err`} className="mt-1 text-xs text-bad">{error}</p>
+      ) : hint ? (
+        <p id={`${fid}-hint`} className="mt-1 text-xs text-ink-muted">{hint}</p>
+      ) : null}
+    </div>
+  );
+});
+
+/** Accessible confirmation dialog (focus-trapped modal). */
+export function ConfirmDialog({ open, title, children, confirmLabel = "Confirm", cancelLabel = "Cancel", tone = "primary",
+  onConfirm, onCancel, busy }: {
+  open: boolean; title: string; children: ReactNode; confirmLabel?: string; cancelLabel?: string;
+  tone?: "primary" | "danger"; onConfirm: () => void; onCancel: () => void; busy?: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.activeElement as HTMLElement | null;
+    ref.current?.querySelector<HTMLElement>("button[data-autofocus]")?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+      if (e.key === "Tab" && ref.current) {
+        const f = [...ref.current.querySelectorAll<HTMLElement>("button, [href], input, select, textarea")];
+        if (!f.length) return;
+        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); prev?.focus(); };
+  }, [open, onCancel]);
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/40" onClick={onCancel} aria-hidden />
+      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby="confirm-title"
+        className="relative w-full max-w-md rounded-xl border border-line bg-surface p-5 shadow-2xl">
+        <h2 id="confirm-title" className="text-base font-semibold text-ink">{title}</h2>
+        <div className="mt-2 text-sm text-ink-soft">{children}</div>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="secondary" onClick={onCancel} data-autofocus>{cancelLabel}</Button>
+          <Button variant={tone === "danger" ? "danger" : "primary"} onClick={onConfirm} loading={busy}>{confirmLabel}</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function Select({ label, children, className, id, ...rest }: SelectHTMLAttributes<HTMLSelectElement> & { label?: string }) {
   const auto = useId();

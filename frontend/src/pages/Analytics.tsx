@@ -1,22 +1,25 @@
-import { BarChart3, Download, Hammer, Lock, Play } from "lucide-react";
+import { Download, Hammer, Lock, Play } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { ApiError, api, download } from "../api/client";
-import { Chart, ChartCard, type AnalysisResult } from "../components/charts";
-import { Alert, Button, Card, PageHeader, Select, Tabs } from "../components/ui";
+import { useAuth } from "../auth/AuthContext";
+import { ChartCard, ResultViz, type AnalysisResult } from "../components/charts";
+import { Alert, Button, Card, PageHeader, Select, Spinner, Tabs } from "../components/ui";
 import { useApi, useDocumentTitle } from "../lib/hooks";
+import { sortOptions } from "../lib/options";
+import { PAGE_DEFS, pageLabel } from "../lib/pages";
 
 interface CatalogItem { id: string; title: string; category: string; description: string; available: boolean }
-interface Catalog { analyses: CatalogItem[]; can_build: boolean; can_export: boolean; data_period: { from: string; to: string } | null }
+interface Catalog { title: string; description: string; analyses: CatalogItem[]; can_build: boolean; can_export: boolean; data_period: { from: string; to: string } | null }
 
-function AnalysisCard({ item, canExport }: { item: CatalogItem; canExport: boolean }) {
-  const { data, loading, error } = useApi<AnalysisResult>(`/api/analytics/${item.id}`);
+export function AnalysisCard({ id, canExport }: { id: string; canExport: boolean }) {
+  const { data, loading, error } = useApi<AnalysisResult>(`/api/analytics/${id}`);
   const [msg, setMsg] = useState<string | null>(null);
-  if (error) return <Card title={item.title}><Alert tone="bad">{error.message}</Alert></Card>;
+  if (error) return <Card title={id}><Alert tone={error.status === 403 ? "warn" : "bad"}>{error.message}</Alert></Card>;
   return (
-    <div>
+    <div className="min-w-0">
       <ChartCard result={data} loading={loading} actions={canExport && data?.status === "ok" ? (
-        <Button variant="ghost" size="sm" icon={Download} aria-label={`Export ${item.title} as CSV`} onClick={async () => {
-          try { const r = await download(`/api/analytics/${item.id}/export`, {}); setMsg(`Saved ${r.name}`); }
+        <Button variant="ghost" size="sm" icon={Download} aria-label={`Export ${data.title} as CSV`} onClick={async () => {
+          try { const r = await download(`/api/analytics/${id}/export`, {}); setMsg(`Saved ${r.name}`); }
           catch (e) { setMsg(e instanceof ApiError ? e.message : "Export failed."); }
         }}>CSV</Button>
       ) : undefined} />
@@ -25,81 +28,103 @@ function AnalysisCard({ item, canExport }: { item: CatalogItem; canExport: boole
   );
 }
 
-interface Col { name: string; type: string; restricted: boolean; is_date: boolean; references: unknown; values: string[] | null }
+interface BCol { name: string; type: string; is_date: boolean; references: string | null; values: string[] | null }
+interface BTable { name: string; columns: BCol[] }
 
-function Builder({ canExport }: { canExport: boolean }) {
-  const tables = useApi<{ tables: { name: string; group: string }[] }>("/api/explorer/tables");
-  const [form, setForm] = useState({ table: "encounters", metric: "count", measure: "", group_by: "", time_bucket: "none",
+const METRICS = [
+  { value: "count", label: "Count of rows" }, { value: "count_distinct", label: "Count distinct" },
+  { value: "avg", label: "Average" }, { value: "sum", label: "Sum" }, { value: "min", label: "Minimum" }, { value: "max", label: "Maximum" },
+];
+
+export function Builder({ canExport }: { canExport: boolean }) {
+  const tables = useApi<{ tables: BTable[] }>("/api/analytics/builder/tables");
+  const [form, setForm] = useState({ table: "", metric: "count", measure: "", group_by: "", split_by: "", time_bucket: "none",
     date_column: "", filter_column: "", filter_value: "", limit: 25 });
-  const detail = useApi<{ columns: Col[] }>(form.table ? `/api/explorer/tables/${form.table}` : null);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const cols = useMemo(() => (detail.data?.columns ?? []).filter((c) => !c.restricted), [detail.data]);
+  useEffect(() => {
+    if (!form.table && tables.data?.tables.length) setForm((f) => ({ ...f, table: tables.data!.tables[0].name }));
+  }, [tables.data, form.table]);
+  const table = tables.data?.tables.find((t) => t.name === form.table);
+  const cols = useMemo(() => table?.columns ?? [], [table]);
   const numeric = cols.filter((c) => ["INTEGER", "REAL"].includes(c.type) && !c.name.endsWith("_id"));
   const groupable = cols.filter((c) => c.type === "TEXT" && !c.is_date && (c.values || c.references));
   const dates = cols.filter((c) => c.is_date);
   const filterCol = cols.find((c) => c.name === form.filter_column);
+  const needsMeasure = form.metric !== "count";
+  const measureChoices = form.metric === "count_distinct" ? cols : numeric;  // sum/avg/min/max: numeric only
   useEffect(() => { setResult(null); setError(null); }, [form.table]);
-  const set = (k: string, v: string | number) => setForm((f) => ({ ...f, [k]: v }));
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const body = {
-    ...form, measure: form.measure || null, group_by: form.time_bucket === "none" ? form.group_by || null : null,
+    ...form, measure: needsMeasure ? form.measure || null : null,
+    group_by: form.time_bucket === "none" ? form.group_by || null : null, split_by: form.split_by || null,
     date_column: form.date_column || null, filter_column: form.filter_column || null, filter_value: form.filter_value || null,
   };
+  const opts = (list: BCol[]) => sortOptions(list.map((c) => ({ value: c.name, label: c.name })));
 
   async function run() {
+    if (needsMeasure && !form.measure) return setError("Choose a measure column for this metric.");
     setBusy(true); setError(null);
     try { setResult(await api.post("/api/analytics/custom/run", body)); }
     catch (e) { setError(e instanceof ApiError ? e.message : "Failed."); setResult(null); }
     finally { setBusy(false); }
   }
 
+  if (tables.loading) return <Card title="Custom chart builder"><Spinner /></Card>;
   return (
-    <Card title="Custom chart builder" subtitle="Build an aggregate from any table you can access. SQL is generated from validated column names only.">
+    <Card title="Custom chart builder" subtitle="Aggregate any table in your role's analytics scope. SQL is generated from validated column names only.">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Select label="Table" value={form.table} onChange={(e) => setForm({ ...form, table: e.target.value, measure: "", group_by: "", date_column: "", filter_column: "", filter_value: "" })}>
+        <Select label="Table" value={form.table}
+          onChange={(e) => set({ table: e.target.value, measure: "", group_by: "", split_by: "", date_column: "", filter_column: "", filter_value: "", time_bucket: "none" })}>
           {(tables.data?.tables ?? []).map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
         </Select>
-        <Select label="Metric" value={form.metric} onChange={(e) => set("metric", e.target.value)}>
-          <option value="count">Count of rows</option><option value="count_distinct">Count distinct</option>
-          <option value="avg">Average</option><option value="sum">Sum</option><option value="min">Minimum</option><option value="max">Maximum</option>
+        <Select label="Metric" value={form.metric} onChange={(e) => set({ metric: e.target.value, measure: "" })}>
+          {METRICS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
         </Select>
-        {form.metric !== "count" && (
-          <Select label="Measure" value={form.measure} onChange={(e) => set("measure", e.target.value)}>
+        {needsMeasure && (
+          <Select label="Measure" value={form.measure} onChange={(e) => set({ measure: e.target.value })}>
             <option value="">Choose a column…</option>
-            {(form.metric === "count_distinct" ? cols : numeric).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+            {opts(measureChoices).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </Select>
         )}
         <Select label="Break down by" value={form.time_bucket === "none" ? `col:${form.group_by}` : `time:${form.time_bucket}`}
           onChange={(e) => {
             const [kind, v] = e.target.value.split(":");
-            setForm((f) => ({ ...f, time_bucket: kind === "time" ? v : "none", group_by: kind === "col" ? v : "", date_column: kind === "time" ? (f.date_column || dates[0]?.name || "") : f.date_column }));
+            set({ time_bucket: kind === "time" ? v : "none", group_by: kind === "col" ? v : "", split_by: "",
+              date_column: kind === "time" ? (form.date_column || dates[0]?.name || "") : form.date_column });
           }}>
           <option value="col:">Nothing (single value)</option>
-          {groupable.map((c) => <option key={c.name} value={`col:${c.name}`}>{c.name}</option>)}
+          {opts(groupable).map((c) => <option key={c.value} value={`col:${c.value}`}>{c.label}</option>)}
           {dates.length > 0 && <><option value="time:month">Month</option><option value="time:year">Year</option></>}
         </Select>
-        {form.time_bucket !== "none" && dates.length > 1 && (
-          <Select label="Date column" value={form.date_column} onChange={(e) => set("date_column", e.target.value)}>
-            {dates.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+        {(form.group_by || form.time_bucket !== "none") && (
+          <Select label="Split by (optional)" value={form.split_by} onChange={(e) => set({ split_by: e.target.value })}>
+            <option value="">No split</option>
+            {opts(groupable.filter((c) => c.name !== form.group_by && !c.references)).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </Select>
         )}
-        <Select label="Filter (optional)" value={form.filter_column} onChange={(e) => setForm({ ...form, filter_column: e.target.value, filter_value: "" })}>
+        {form.time_bucket !== "none" && dates.length > 1 && (
+          <Select label="Date column" value={form.date_column} onChange={(e) => set({ date_column: e.target.value })}>
+            {opts(dates).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </Select>
+        )}
+        <Select label="Filter (optional)" value={form.filter_column} onChange={(e) => set({ filter_column: e.target.value, filter_value: "" })}>
           <option value="">No filter</option>
-          {cols.filter((c) => c.values).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          {opts(cols.filter((c) => c.values)).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
         </Select>
         {filterCol?.values && (
-          <Select label="Equals" value={form.filter_value} onChange={(e) => set("filter_value", e.target.value)}>
+          <Select label="Equals" value={form.filter_value} onChange={(e) => set({ filter_value: e.target.value })}>
             <option value="">Choose…</option>
             {filterCol.values.map((v) => <option key={v} value={v}>{v}</option>)}
           </Select>
         )}
-        <Select label="Max groups" value={String(form.limit)} onChange={(e) => set("limit", Number(e.target.value))}>
+        <Select label="Max groups" value={String(form.limit)} onChange={(e) => set({ limit: Number(e.target.value) })}>
           {[10, 25, 50, 100, 200].map((n) => <option key={n} value={n}>{n}</option>)}
         </Select>
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button icon={Play} loading={busy} onClick={run}>Run</Button>
+        <Button icon={Play} loading={busy} onClick={run} disabled={!form.table}>Run</Button>
         {canExport && result?.status === "ok" && (
           <Button variant="secondary" icon={Download} onClick={() => download("/api/analytics/custom/export", body).catch((e) => setError(e.message))}>Export CSV</Button>
         )}
@@ -108,7 +133,7 @@ function Builder({ canExport }: { canExport: boolean }) {
       {result && (
         <div className="mt-5 space-y-3">
           {result.status === "empty" ? <p className="text-sm text-ink-muted">No rows match.</p> : (
-            <Chart kind={result.chart} columns={result.columns} rows={result.rows} x={result.x} y={result.y} height={300} />
+            <ResultViz key={result.sql} columns={result.columns} rows={result.rows} label="Custom chart" height={300} />
           )}
           <details className="rounded-lg border border-line bg-raised">
             <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-ink-muted">Generated SQL</summary>
@@ -120,42 +145,57 @@ function Builder({ canExport }: { canExport: boolean }) {
   );
 }
 
-export default function Analytics() {
-  useDocumentTitle("Analytics");
-  const { data, error } = useApi<Catalog>("/api/analytics");
+export default function AnalyticsPage({ page }: { page: string }) {
+  const { user } = useAuth();
+  const title = user ? pageLabel(user.role, page) : "Analytics";
+  useDocumentTitle(title);
+  const { data, error } = useApi<Catalog>(`/api/analytics?page=${page}`);
   const categories = useMemo(() => [...new Set((data?.analyses ?? []).map((a) => a.category))], [data]);
-  const [cat, setCat] = useState<string>("");
-  const active = cat || categories.find((c) => data?.analyses.some((a) => a.category === c && a.available)) || categories[0];
-  const items = (data?.analyses ?? []).filter((a) => a.category === active);
+  const [cat, setCat] = useState("");
+  const active = cat || categories[0];
+  const items = (data?.analyses ?? []).filter((a) => categories.length <= 1 || a.category === active);
   const available = items.filter((a) => a.available);
   const restricted = items.filter((a) => !a.available);
+  const Icon = PAGE_DEFS[page]?.icon;
 
   return (
     <>
-      <PageHeader icon={BarChart3} title="Analytics"
-        description={<>Charts computed live from the hospital database under your role's permissions.
+      <PageHeader icon={Icon} title={title}
+        description={<>{data?.description} Charts are computed live under your role's permissions.
           {data?.data_period && <> Records span {data.data_period.from} – {data.data_period.to}.</>}</>} />
       {error && <Alert tone="bad">{error.message}</Alert>}
       {data && (
         <div className="space-y-6">
-          <Tabs label="Analysis category" value={active} onChange={setCat} options={categories.map((c) => ({ value: c, label: c }))} />
+          {categories.length > 1 && (
+            <div className="overflow-x-auto"><Tabs label="Analysis category" value={active} onChange={setCat} options={categories.map((c) => ({ value: c, label: c }))} /></div>
+          )}
           {available.length > 0 ? (
             <div className="grid gap-6 lg:grid-cols-2">
-              {available.map((a) => <AnalysisCard key={a.id} item={a} canExport={data.can_export} />)}
+              {available.map((a) => <AnalysisCard key={a.id} id={a.id} canExport={data.can_export} />)}
             </div>
           ) : (
-            <Alert tone="warn" title="Not available for your role">The analyses in this category use data your role cannot access.</Alert>
+            <Alert tone="warn" title="Not available for your role">These analyses use data your role cannot access.</Alert>
           )}
           {restricted.length > 0 && (
             <p className="flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
               <Lock className="h-3.5 w-3.5" />Restricted for your role: {restricted.map((r) => r.title).join(" · ")}
             </p>
           )}
-          {data.can_build ? <Builder canExport={data.can_export} /> : (
-            <p className="flex items-center gap-1.5 text-xs text-ink-muted"><Hammer className="h-3.5 w-3.5" />The custom chart builder is available to analyst, doctor and administrator roles.</p>
-          )}
+          {data.can_build && page !== "analytics.builder" && <Builder canExport={data.can_export} />}
         </div>
       )}
+    </>
+  );
+}
+
+export function BuilderPage() {
+  const { user, dataAccess } = useAuth();
+  useDocumentTitle("Custom Chart Builder");
+  return (
+    <>
+      <PageHeader icon={Hammer} title={user ? pageLabel(user.role, "analytics.builder") : "Custom Chart Builder"}
+        description="Choose a table, metric and breakdown. The chart, table and SQL all come from the same query result." />
+      <Builder canExport={!!dataAccess?.can_export} />
     </>
   );
 }

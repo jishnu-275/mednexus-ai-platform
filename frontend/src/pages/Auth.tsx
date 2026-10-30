@@ -4,7 +4,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { Logo } from "../components/Logo";
-import { Alert, Button, Field } from "../components/ui";
+import { Alert, Button, Field, PasswordField } from "../components/ui";
 import { useApi, useDocumentTitle } from "../lib/hooks";
 
 function AuthShell({ title, subtitle, children, footer }: { title: string; subtitle: string; children: ReactNode; footer: ReactNode }) {
@@ -69,7 +69,7 @@ export function Login() {
       <form onSubmit={submit} className="space-y-4" noValidate>
         {error && <Alert tone="bad">{error}</Alert>}
         <Field label="Email address" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
-        <Field label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+        <PasswordField label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         <Button type="submit" loading={busy} icon={LogIn} className="w-full">Sign in</Button>
       </form>
       <button type="button" className="mt-3 text-sm text-ink-muted hover:text-ink focus-ring rounded" onClick={() => setShowReset((s) => !s)} aria-expanded={showReset}>
@@ -144,15 +144,15 @@ export function Register() {
           {error && <Alert tone="bad">{error}</Alert>}
           <Field label="Full name" autoComplete="name" value={form.full_name} onChange={set("full_name")} error={errors.full_name} required />
           <Field label="Email address" type="email" autoComplete="email" value={form.email} onChange={set("email")} error={errors.email} required />
-          <Field label="Password" type="password" autoComplete="new-password" value={form.password} onChange={set("password")}
+          <PasswordField label="Password" autoComplete="new-password" value={form.password} onChange={set("password")}
             error={errors.password} hint={info.data?.password_rules.join(" · ")} required />
-          <Field label="Confirm password" type="password" autoComplete="new-password" value={form.confirm_password}
+          <PasswordField label="Confirm password" autoComplete="new-password" value={form.confirm_password}
             onChange={set("confirm_password")} error={errors.confirm_password} required />
           <Alert tone="info">
             New accounts receive the <strong>{info.data?.default_role === "ANALYST" ? "Analyst" : info.data?.default_role ?? "Analyst"}</strong> role
             with de-identified access (no patient names, dates of birth or free-text notes).
             {info.data?.mode === "approval" && " An administrator must approve your account before you can sign in."}
-            {" "}Clinical and operational roles are assigned by an administrator.
+            {" "}Doctors, nurses and operations staff join through an invitation from a hospital administrator.
           </Alert>
           <Button type="submit" loading={busy} icon={UserPlus} className="w-full">Create Account</Button>
         </form>

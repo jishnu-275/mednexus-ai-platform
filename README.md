@@ -126,6 +126,7 @@ so `NA` stays `NA`.
 # one-time: create the first administrator (interactive, password is never echoed)
 cd mednexus-ai\backend
 .venv\Scripts\python -m app.cli create-admin
+# recover any account (including administrators):  python -m app.cli reset-password --email you@hospital.org
 
 # optional: one demo account per role, with random passwords printed once
 .venv\Scripts\python -m app.cli seed-demo-users > ..\var\demo_credentials.txt
@@ -152,8 +153,8 @@ availability and account counts.
 ## 6. Tests
 
 ```powershell
-cd mednexus-ai\backend;  .venv\Scripts\python -m pytest          # 232 tests
-cd mednexus-ai\frontend; npm test; npm run lint; npm run typecheck; npm run build
+cd mednexus-ai\backend;  .venv\Scripts\python -m pytest          # 406 tests
+cd mednexus-ai\frontend; npm test; npm run lint; npm run typecheck; npm run build   # 20 tests
 ```
 
 Backend tests use the real supplied database (read-only), with a per-session temporary working
@@ -179,26 +180,95 @@ One test calls the real local model and is skipped automatically if Ollama is un
   the token is stored. Every state-changing request needs the per-session CSRF token
   (`X-CSRF-Token`), and cross-origin mutations are rejected.
 * After 5 failed sign-ins, the account is locked out for 5 minutes.
-* **Self-registration** always creates an **ANALYST** account (de-identified access). Any `role`
-  in the request is ignored and recorded in the audit log. Clinical and operational roles can only be granted by an
-  ADMIN. Role changes and deactivation revoke the user's sessions immediately. The last active
-  admin can't be demoted, and admins can't change their own role.
-* **Password reset:** email isn't configured, so there is **no self-service email reset**. An
-  admin issues a temporary password from *Users & Roles*, and the user must change it at next
-  sign-in. Users can change their own password in *Settings*.
-* **First admin:** run `python -m app.cli create-admin`. There are no built-in or hard-coded credentials.
+* Every password field has a show/hide toggle. It is hidden by default and toggling never
+  clears or stores the value.
+* **Roles are decided server-side** on every request. The session re-reads the role from the
+  application database, and `/api/auth/me` returns the role's pages. The frontend renders only
+  those pages, but every API endpoint enforces them independently (default deny). A forbidden
+  page or table returns **403**, which is audited, and the UI shows *Access denied* with a link
+  back to the user's dashboard.
 
-| Role | Data | Export | Edit SQL | Admin |
-|---|---|---|---|---|
-| ADMIN | all 57 tables | ✓ | ✓ | users, imports, full audit/history, system status |
-| DOCTOR | patients, all clinical and inpatient tables, appointments, staff | ✓ | ✓ | – |
-| NURSE | patients, inpatient care, vitals, meds, allergies, labs, notes (no doctor fees) | ✗ | ✗ | – |
-| STAFF | operations, workforce, billing/insurance, admissions/encounters **without** clinical columns, patients without DOB/sex/blood group | ✓ | ✗ | – |
-| ANALYST | all clinical, operational and financial tables **de-identified** (no names, DOB, free text). No payroll, notes or security tables. Custom chart builder. | ✓ | ✓ | – |
+### Onboarding
 
-Payroll and the hospital's own `audit_logs` and `user_access_roles` tables are ADMIN-only.
-STAFF and ANALYST have different dashboards, analytics and permissions. Enforcement is
-server-side in `app/security/permissions.py`, and hiding navigation items is UX only.
+| Who | How |
+|---|---|
+| Administrator | **CLI only:** `python -m app.cli create-admin`. There are no built-in credentials. Admin accounts are protected: their role and status cannot be changed, and their password cannot be reset through the web UI or API. Recovery is with `python -m app.cli reset-password --email …`. |
+| Doctor / Nurse / Operations Staff / Analyst | **Invitation:** Users & Roles → *Employee invitations* (or *Employee Invitations* in the nav). The admin enters name, hospital email, employee ID, department, designation and role. The employee opens the link, sees their bound details (read-only), and creates their own password. |
+| Analyst (public) | Self-registration on `/register` always creates an **ANALYST** account. A `role` sent in the request is ignored and audited. Registration can be set to `open`, `approval` or `disabled` in *System Settings*. |
+
+Invitation security:
+
+* Tokens are 256-bit random values; only their SHA-256 is stored.
+* The link puts the token in the URL fragment (`/invite#token=…`), so it never reaches server
+  access logs. Tokens are never written to the audit log.
+* Each invitation is single-use and expires after 48 hours (configurable in *System Settings*).
+* Acceptance is atomic (a `BEGIN IMMEDIATE` conditional update plus account creation), so
+  concurrent submissions can't both succeed.
+* There can be only one pending invitation per email and per employee ID.
+* Revoked and expired links are rejected. *Resend* rotates the token, so the old link dies.
+* The public endpoints are rate-limited.
+
+Email delivery (`backend/.env`):
+
+* `MEDNEXUS_EMAIL_MODE=dev` (default) sends nothing. The message is written to `var/outbox/`,
+  and the admin sees the link labelled **"Development mode — no email was sent"**.
+* `MEDNEXUS_EMAIL_MODE=smtp` sends via `MEDNEXUS_SMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`,
+  `_FROM`, with `_STARTTLS`/`_SSL` options. Set `MEDNEXUS_PUBLIC_BASE_URL` to the address
+  employees will open.
+* A failed send is reported as **failed** and is never shown as delivered.
+
+Temporary passwords: an admin can issue one for an existing employee account. The employee can
+open only *Profile & Settings* until they change it, and is then taken to their dashboard.
+Invited employees choose their own password and are not forced to change it.
+
+Role changes: the role dropdown offers only Doctor, Nurse, Operations Staff and Analyst. Every
+change needs a confirmation dialog showing the employee, the current role and the new role;
+Cancel restores the dropdown. The API rejects `ADMIN`, unknown or empty roles, and any change to
+an admin account. A successful change revokes the target's sessions and is audited with the
+previous role, the new role and the actor.
+
+### Permission matrix (enforced in `app/security/permissions.py`)
+
+| Capability | Admin | Doctor | Nurse | Operations | Analyst |
+|---|---|---|---|---|---|
+| Patient records | ✓ | ✓ | Limited: no home city | – | De-identified: no names/DOB |
+| Encounters, diagnoses | ✓ | ✓ | View only | – | De-identified |
+| Vitals, medications, allergies | ✓ | ✓ | ✓ | – | De-identified |
+| Laboratory | ✓ | ✓ | View only | – | De-identified |
+| Imaging, surgery | ✓ | ✓ | – | – | De-identified: no report text or file URIs |
+| Clinical notes | ✓ | ✓ | Initial assessments, progress notes, discharge summaries only (row-level) | – | Metadata only: no note text |
+| Beds/wards | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Appointments | ✓ | Limited: no channel/wait | Limited: no channel/wait | ✓ | ✓ |
+| Equipment, procurement | ✓ | – | – | ✓ | ✓ |
+| Pharmacy inventory | ✓ | Limited: no unit cost | Limited: no unit cost | ✓ | ✓ |
+| Billing & insurance | ✓ | – | – | Limited: no pre-authorisations | ✓ |
+| Workforce | ✓ | Physician directory, no fees | Physician directory, no fees | Limited: no qualifications/experience | De-identified: no names |
+| Payroll, security tables | ✓ | – | – | – | – |
+| Export | ✓ | ✓ | – | ✓ | ✓ |
+| Edit SQL in Query Studio | ✓ | ✓ | – | – | ✓ |
+| Custom chart builder | All tables | Clinical | Patient care | Operations/finance | All permitted tables |
+| Users, invitations, imports, audit, system settings | ✓ | – | – | – | – |
+
+Restricted columns are removed by the server everywhere: query results, the explorer (schema
+and records), analytics, exports and chart-builder options. The explorer only discloses
+*how many* columns are hidden. Row filters are applied by rewriting each table reference into a
+policy-restricted subquery inside the SQL validator, and the SQLite authorizer re-checks every
+column read.
+
+### Workspaces
+
+| Role | Navigation |
+|---|---|
+| Administrator | Administration Dashboard · Hospital Data Explorer · Query Studio · Complete Analytics · Users & Roles · Employee Invitations · Data Import Management · Audit Trail · System Settings · Query History · Profile & Settings |
+| Doctor | Doctor Dashboard · Patient Records (search + consolidated chart) · Patient Encounters · Diagnoses & Medical History · Laboratory Results · Imaging & Prescriptions · Clinical Query Studio · Clinical Analytics · My Query History · Profile & Settings |
+| Nurse | Nursing Dashboard · Current Inpatients · Patient Vitals · Medication Records · Allergies · Laboratory Results · Nursing Notes · Query Studio · Patient-care Analytics · My Query History · Profile & Settings |
+| Operations Staff | Operations Dashboard · Appointments · Bed Management · Equipment Management · Pharmacy Inventory · Procurement · Billing & Insurance · Workforce Overview · Query Studio · Operations Analytics · My Query History · Profile & Settings |
+| Analyst | Analyst Dashboard · Query Studio · De-identified Data Explorer · Clinical / Operations / Financial Analytics · Custom Chart Builder · Query History · Profile & Settings |
+
+*Assigned patients:* the hospital database records no nurse-to-patient assignment, and app
+accounts are not linked to staff records. The Nurse workspace therefore shows **Current
+Inpatients** (admitted and not yet discharged, as of now), and says so on the page. No
+assignments are invented.
 
 ## 8. Natural-language → SQL pipeline
 
@@ -219,8 +289,26 @@ server-side in `app/security/permissions.py`, and hiding navigation items is UX 
 5. **Generation**, according to the engine mode:
    * `hybrid` (default): the **rule engine** answers if it accounts for every meaningful word.
      Otherwise the **local model** (Ollama `qwen2.5:3b`) is given only the permitted schema,
-     data notes and relevant supplied `text2sql_examples`. If the model fails, the rule engine
-     answers, and its output is flagged *low confidence*.
+     data notes and relevant supplied `text2sql_examples`.
+   * Model SQL that ignores an explicit sort direction is rejected and sent back for repair.
+   * If neither engine fully understands the question, it is **not executed**. The user sees what
+     wasn't understood and can rephrase, or explicitly choose *Run this interpretation anyway*.
+   * Contradictory instructions (for example "ascending … descending") always produce a
+     clarification with explicit options.
+
+   The rule engine understands:
+   * sort direction: ascending/descending, lowest→highest, A→Z/Z→A, alphabetical, chronological,
+     earliest/latest/newest/oldest first, and "sorted by X"
+   * top-N and bottom-N
+   * "which X has the highest/lowest …"
+   * negation: not, excluding, other than
+   * date ranges: between Y1 and Y2, from D1 to D2, before/after/since, last N days, this year
+   * numeric comparisons
+   * rates and percentages
+   * OR within a single field
+
+   Sorting phrases are removed before aggregate detection, so "lowest to highest" is never read as
+   MIN/MAX. An OR across different fields is reported as unsupported rather than silently ANDed.
    * `auto`: model first, rules as fallback.
    * `llm`: model only.
    * `rules`: no model.
@@ -239,8 +327,32 @@ server-side in `app/security/permissions.py`, and hiding navigation items is UX 
    authorizer** re-checks every column read and function call, so a validator bug alone can't
    leak restricted data. It also enforces a progress-handler timeout and a row cap with a
    truncation flag.
-8. **Summary.** A deterministic summary is computed from the returned rows (never generated by
-   the model), along with a chart suggestion, history and an audit entry.
+8. **Answer.** A deterministic natural-language answer is built from the *returned rows* and the
+   validated SQL (entity, filters, sort direction). It is never generated by the model. Examples:
+   * "There are 1,200 patients."
+   * "Ward 06 has the highest average length of stay days (12.74) among 18 ward name groups."
+   * "Across 4 status groups, Maintenance has the lowest …"
+
+   Single values are shown as a **KPI card**. Other results get a chart, the full table and the
+   SQL behind *Show SQL*.
+9. **Visualisation.** The frontend analyses the actual result structure (`frontend/src/lib/viz.ts`)
+   and offers only compatible chart types:
+   * bar or horizontal bar for categories
+   * line, area or bar for time
+   * grouped or stacked bars for several measures or two categories
+   * pie or donut for small part-to-whole counts
+   * scatter for two numeric columns
+   * histogram or box plot for record listings
+   * heatmap for category×category matrices
+
+   *Auto* picks one and says why; the selector switches type without re-running SQL. Histogram
+   bins and quartiles are computed from the same rows. The colours are the validated 8-slot
+   palette (light and dark), and every chart has a table view.
+10. **History.** Every question is saved. History search is **typo-tolerant**: it uses
+    normalisation, singular/plural handling, prefix matching and Damerau–Levenshtein distance
+    scaled by word length. Results are ranked exact question › exact words › partial words ›
+    spelling variants. Search is user-scoped in SQL before matching, so another user's history
+    can't appear.
 
 Every answer is labelled with its engine: *Local AI model*, *Rule engine* or *Your SQL*.
 Model-generated SQL also carries a verification notice. Note that a 3B model can produce SQL that is valid but
@@ -282,11 +394,19 @@ found on the build machine.
   most encounters?" was not answered during testing. Mitigations: the hybrid mode, join
   validation, visible SQL and the verification notice. A larger local model improves results;
   set `MEDNEXUS_OLLAMA_MODEL`.
-* **Rule engine scope.** It covers counts, group-bys, aggregates, top-N, rates, monthly/yearly
-  trends, value/year/"last N days"/numeric filters and listings. Other question shapes go to the model.
-* **No row-level security.** Application accounts are not linked to hospital staff records, so
-  access is enforced per table and per column. There is no "my patients only" restriction yet.
-* **No self-service password reset.** Email is not configured; admins issue temporary passwords.
+* **Rule engine scope.** It covers counts, group-bys, aggregates, top/bottom-N,
+  "which X has the highest…", rates, trends, sorting, negation, date ranges, numeric filters and
+  listings. Other question shapes go to the model, and anything only partly understood asks first.
+  OR conditions across different fields are not supported by the rule engine.
+* **No per-patient assignment.** The data has no nurse/doctor-to-patient assignments and app
+  accounts aren't linked to staff records. Access is therefore per table, per column and per
+  row-type (nursing note types), but not "my patients only". The Nurse workspace shows current
+  inpatients instead of assigned patients.
+* **No self-service password reset.** Invitations handle onboarding. For forgotten passwords,
+  admins issue temporary passwords, and administrators are reset with the CLI.
+* **Email.** Real delivery needs SMTP settings. It was tested in development mode (outbox) and
+  against a refused SMTP connection (reported as *failed*), but not against a live mail server.
+* Invitation and login rate limits are in memory, per process.
 * **Voice input** depends on the browser's Web Speech API (Chromium-based browsers). Other
   browsers show an "unsupported" note, and text input always works.
 * **Snapshot data.** `beds.status` is a snapshot, so bed occupancy reflects the dataset, not live

@@ -1,8 +1,9 @@
 import { KeyRound, Save, Settings as SettingsIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import { ROLE_LABEL, useAuth } from "../auth/AuthContext";
-import { Alert, Badge, Button, Card, Field, PageHeader, Select, Spinner } from "../components/ui";
+import { Alert, Badge, Button, Card, PageHeader, PasswordField, Select, Spinner } from "../components/ui";
 import { formatDateTime } from "../lib/format";
 import { useApi, useDocumentTitle } from "../lib/hooks";
 import { applyTheme, type Theme } from "../lib/theme";
@@ -11,6 +12,7 @@ interface Prefs { nl_engine: string; show_sql_by_default: boolean; page_size: nu
 
 function PasswordForm({ forced }: { forced: boolean }) {
   const { refresh } = useAuth();
+  const navigate = useNavigate();
   const [f, setF] = useState({ current_password: "", new_password: "", confirm_password: "" });
   const [err, setErr] = useState<{ field?: string | null; msg: string } | null>(null);
   const [ok, setOk] = useState<string | null>(null);
@@ -25,6 +27,8 @@ function PasswordForm({ forced }: { forced: boolean }) {
       setOk(r.message);
       setF({ current_password: "", new_password: "", confirm_password: "" });
       await refresh();
+      // A forced (temporary-password) change unlocks the workspace: go to the role dashboard.
+      if (forced) navigate("/dashboard", { replace: true, state: { passwordChanged: true } });
     } catch (e) {
       setErr(e instanceof ApiError ? { field: e.field, msg: e.message } : { msg: "Failed." });
     } finally { setBusy(false); }
@@ -35,12 +39,12 @@ function PasswordForm({ forced }: { forced: boolean }) {
       <form onSubmit={submit} className="grid max-w-md gap-3" noValidate>
         {err && !err.field && <Alert tone="bad">{err.msg}</Alert>}
         {ok && <Alert tone="good">{ok}</Alert>}
-        <Field label="Current password" type="password" autoComplete="current-password" value={f.current_password}
+        <PasswordField label={forced ? "Temporary password" : "Current password"} autoComplete="current-password" value={f.current_password}
           onChange={(e) => setF({ ...f, current_password: e.target.value })} error={fe("current_password")} />
-        <Field label="New password" type="password" autoComplete="new-password" value={f.new_password}
+        <PasswordField label="New password" autoComplete="new-password" value={f.new_password}
           onChange={(e) => setF({ ...f, new_password: e.target.value })} error={fe("new_password")}
           hint="10+ characters with upper- and lowercase letters, a digit and a symbol." />
-        <Field label="Confirm new password" type="password" autoComplete="new-password" value={f.confirm_password}
+        <PasswordField label="Confirm new password" autoComplete="new-password" value={f.confirm_password}
           onChange={(e) => setF({ ...f, confirm_password: e.target.value })} error={fe("confirm_password")} />
         <div><Button type="submit" icon={KeyRound} loading={busy}>Update password</Button></div>
       </form>
@@ -58,6 +62,7 @@ export default function Settings() {
   useEffect(() => { if (data) setPrefs(data.settings); }, [data]);
   if (!user) return null;
   const forced = !!user.must_change_password;
+  const acct = data?.account;
 
   async function save() {
     if (!prefs) return;
@@ -74,23 +79,35 @@ export default function Settings() {
 
   return (
     <>
-      <PageHeader icon={SettingsIcon} title="Settings" description="Your account, access level and preferences." />
-      {forced && <Alert tone="warn" title="Password change required" className="mb-5">Choose a new password to continue using MEDNEXUS AI.</Alert>}
+      <PageHeader icon={SettingsIcon} title="Profile & Settings" description="Your account, access level and preferences." />
+      {forced && (
+        <Alert tone="warn" title="Password change required" className="mb-5">
+          You signed in with a temporary password issued by an administrator. Other pages stay locked until you choose a new
+          password; you will then be taken to your dashboard.
+        </Alert>
+      )}
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Account">
-          <dl className="grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
-            <dt className="text-ink-muted">Name</dt><dd className="text-ink">{user.full_name}</dd>
-            <dt className="text-ink-muted">Email</dt><dd className="text-ink">{user.email}</dd>
-            <dt className="text-ink-muted">Role</dt><dd><Badge tone="brand">{ROLE_LABEL[user.role]}</Badge></dd>
-            <dt className="text-ink-muted">Member since</dt><dd className="text-ink">{formatDateTime(user.created_at)}</dd>
-            <dt className="text-ink-muted">Last sign-in</dt><dd className="text-ink">{formatDateTime(user.last_login_at)}</dd>
+          {/* Account facts come from the server (/api/settings), never from client state. */}
+          <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-y-2 text-sm">
+            <dt className="text-ink-muted">Name</dt><dd className="break-words text-ink">{acct?.full_name ?? user.full_name}</dd>
+            <dt className="text-ink-muted">Email</dt><dd className="break-all text-ink">{acct?.email ?? user.email}</dd>
+            <dt className="text-ink-muted">Role</dt><dd><Badge tone="brand">{acct?.role_label ?? ROLE_LABEL[user.role]}</Badge></dd>
+            {acct?.employee_id && <><dt className="text-ink-muted">Employee ID</dt><dd className="text-ink">{acct.employee_id}</dd></>}
+            {acct?.department && <><dt className="text-ink-muted">Department</dt><dd className="text-ink">{acct.department}</dd></>}
+            {acct?.designation && <><dt className="text-ink-muted">Designation</dt><dd className="text-ink">{acct.designation}</dd></>}
+            <dt className="text-ink-muted">Account status</dt><dd><Badge tone={acct?.is_active === 0 ? "bad" : "good"}>{acct?.is_active === 0 ? "Inactive" : "Active"}</Badge></dd>
+            <dt className="text-ink-muted">Member since</dt><dd className="text-ink">{formatDateTime(acct?.created_at ?? user.created_at)}</dd>
+            <dt className="text-ink-muted">Last sign-in</dt><dd className="text-ink">{formatDateTime(acct?.last_login_at ?? user.last_login_at)}</dd>
           </dl>
           {data && (
             <div className="mt-4 rounded-lg bg-raised p-3 text-sm">
               <p className="font-medium text-ink">Your data access</p>
               <p className="mt-1 text-ink-soft">{data.access.description}</p>
               <p className="mt-2 text-xs text-ink-muted">{data.access.table_count} tables · exports {data.access.can_export ? "allowed" : "not permitted"}
-                {Object.keys(data.access.restricted_columns).length > 0 && ` · hidden columns: ${Object.entries(data.access.restricted_columns).map(([t, c]) => `${t}.(${(c as string[]).join(", ")})`).join("; ")}`}</p>
+                {Object.keys(data.access.restricted_columns).length > 0 && ` · hidden columns: ${Object.entries(data.access.restricted_columns).map(([t, c]) => `${t}.(${(c as string[]).join(", ")})`).join("; ")}`}
+                {Object.keys(data.access.row_filters ?? {}).length > 0 && ` · row limits on: ${Object.keys(data.access.row_filters).join(", ")}`}</p>
+              <p className="mt-2 text-xs text-ink-muted">Workspace: {data.access.pages.join(" · ")}</p>
               <p className="mt-2 text-xs text-ink-muted">Roles are assigned by administrators and cannot be changed here.</p>
             </div>
           )}

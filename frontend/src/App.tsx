@@ -1,20 +1,28 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactElement } from "react";
 import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext";
 import { AppLayout, Protected } from "./components/Layout";
 import { EmptyState, Spinner } from "./components/ui";
+import { PAGE_DEFS } from "./lib/pages";
 import Landing from "./pages/Landing";
 import { Login, Register } from "./pages/Auth";
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const QueryStudio = lazy(() => import("./pages/QueryStudio"));
 const DataExplorer = lazy(() => import("./pages/DataExplorer"));
-const Analytics = lazy(() => import("./pages/Analytics"));
+const AnalyticsPage = lazy(() => import("./pages/Analytics"));
+const BuilderPage = lazy(() => import("./pages/Analytics").then((m) => ({ default: m.BuilderPage })));
 const History = lazy(() => import("./pages/History"));
 const Audit = lazy(() => import("./pages/Audit"));
 const Settings = lazy(() => import("./pages/Settings"));
 const AdminUsers = lazy(() => import("./pages/AdminUsers"));
 const AdminUploads = lazy(() => import("./pages/AdminUploads"));
+const AdminSystem = lazy(() => import("./pages/AdminSystem"));
+const Invitations = lazy(() => import("./pages/Invitations"));
+const AcceptInvite = lazy(() => import("./pages/AcceptInvite"));
+const WorkspacePage = lazy(() => import("./pages/Workspace"));
+const PatientRecords = lazy(() => import("./pages/Workspace").then((m) => ({ default: m.PatientRecordsPage })));
+const Inpatients = lazy(() => import("./pages/Workspace").then((m) => ({ default: m.InpatientsPage })));
 
 function NotFound() {
   return (
@@ -26,7 +34,29 @@ function NotFound() {
   );
 }
 
-const guarded = (cap: string, el: JSX.Element) => <Protected cap={cap}>{el}</Protected>;
+// Page id -> component. Which ids a user may open is decided by the server (/api/auth/me).
+const PAGE_COMPONENTS: Record<string, () => ReactElement> = {
+  dashboard: () => <Dashboard />,
+  query: () => <QueryStudio />,
+  history: () => <History />,
+  settings: () => <Settings />,
+  explorer: () => <DataExplorer />,
+  audit: () => <Audit />,
+  "admin.users": () => <AdminUsers />,
+  "admin.invitations": () => <Invitations />,
+  "admin.imports": () => <AdminUploads />,
+  "admin.system": () => <AdminSystem />,
+  "analytics.builder": () => <BuilderPage />,
+  "clinical.patients": () => <PatientRecords />,
+  "care.inpatients": () => <Inpatients />,
+};
+const ANALYTICS_PAGES = ["analytics.all", "analytics.clinical", "analytics.care", "analytics.operations", "analytics.financial"];
+
+function render(page: string) {
+  if (PAGE_COMPONENTS[page]) return PAGE_COMPONENTS[page]();
+  if (ANALYTICS_PAGES.includes(page)) return <AnalyticsPage key={page} page={page} />;
+  return <WorkspacePage key={page} page={page} />;
+}
 
 export function AppRoutes() {
   return (
@@ -35,16 +65,12 @@ export function AppRoutes() {
         <Route path="/" element={<Landing />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/invite" element={<AcceptInvite />} />
         <Route element={<Protected><AppLayout /></Protected>}>
-          <Route path="/dashboard" element={guarded("dashboard.view", <Dashboard />)} />
-          <Route path="/query-studio" element={guarded("query.run", <QueryStudio />)} />
-          <Route path="/data-explorer" element={guarded("explorer.view", <DataExplorer />)} />
-          <Route path="/analytics" element={guarded("analytics.view", <Analytics />)} />
-          <Route path="/history" element={guarded("history.view_own", <History />)} />
-          <Route path="/audit" element={guarded("audit.view_own", <Audit />)} />
-          <Route path="/settings" element={guarded("dashboard.view", <Settings />)} />
-          <Route path="/admin/users" element={guarded("users.manage", <AdminUsers />)} />
-          <Route path="/admin/uploads" element={guarded("uploads.manage", <AdminUploads />)} />
+          {Object.entries(PAGE_DEFS).map(([page, def]) => (
+            // Settings must stay reachable during a forced password change; Protected handles that.
+            <Route key={page} path={def.path} element={<Protected page={page}>{render(page)}</Protected>} />
+          ))}
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>

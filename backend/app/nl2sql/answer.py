@@ -92,7 +92,9 @@ def _col_name(node) -> str | None:
 def _lit(node) -> str:
     if isinstance(node, exp.Literal):
         return node.this
-    return node.sql(dialect="sqlite")
+    if isinstance(node, exp.Column):  # column-to-column comparison: "below reorder level"
+        return _human(node.name)
+    return node.sql(dialect="sqlite").replace('"', "")
 
 
 def _describe_condition(c) -> str:
@@ -180,7 +182,8 @@ def compose(question: str, sql: str | None, columns: list[str], rows: list[list]
     # ---- label + measure (grouped) ----------------------------------------------------------
     label_idx = next((i for i in range(len(columns)) if i not in numeric_idx), None)
     value_idx = next((i for i in numeric_idx if i != label_idx), None)
-    if label_idx is not None and value_idx is not None and len(columns) <= 4 and n <= 500:
+    labels_unique = label_idx is not None and len({str(r[label_idx]) for r in rows}) == n
+    if label_idx is not None and value_idx is not None and len(columns) <= 4 and n <= 500 and labels_unique:
         lcol, vcol = columns[label_idx], columns[value_idx]
         valued = [r for r in rows if r[value_idx] is not None]
         if not valued:

@@ -211,6 +211,15 @@ def test_listing_answer(hosp):
     assert r.answer.startswith("Found") and "Out of service" in r.answer
 
 
+def test_answer_for_listing_with_repeated_labels():
+    from app.nl2sql.answer import compose
+    sql = ("SELECT mc.medicine_name, pi.quantity_on_hand FROM medicine_catalog mc JOIN pharmacy_inventory pi "
+           "ON mc.medicine_id = pi.medicine_id WHERE pi.quantity_on_hand < pi.reorder_level")
+    out = compose("low stock medicines", sql, ["medicine_name", "quantity_on_hand"], [["A", 1], ["A", 2], ["B", 3]], False)
+    assert out["answer"] == "Found 3 records from medicine catalog where quantity on hand is below reorder level."
+    assert '"' not in out["answer"]
+
+
 def test_answer_respects_role_restrictions(hosp):
     r = ask(hosp, "top diagnoses", role="STAFF")
     assert r.status == "cannot_answer" and r.answer is None and r.rows == []

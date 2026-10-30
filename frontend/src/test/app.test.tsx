@@ -1,15 +1,17 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../App";
 import { AuthProvider } from "../auth/AuthContext";
-import { Chart } from "../components/charts";
-import { ResultView, type QueryResult } from "../pages/QueryStudio";
+import { ResultViz } from "../components/charts";
+import { PasswordField } from "../components/ui";
+import { ResultView, TryAsking, type QueryResult } from "../pages/QueryStudio";
 
 type Handler = (url: string, init?: RequestInit) => { status?: number; body: unknown };
 let handler: Handler;
 const calls: { url: string; init?: RequestInit }[] = [];
+const FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true };
 
 beforeEach(() => {
   calls.length = 0;
@@ -22,18 +24,23 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const ME = {
-  user: { id: 1, email: "nurse@x.org", full_name: "Asha Nurse", role: "NURSE", is_active: 1, must_change_password: 0, created_at: "", last_login_at: null },
-  csrf_token: "csrf-123", capabilities: ["dashboard.view", "query.run", "explorer.view", "analytics.view", "history.view_own", "audit.view_own"],
-  data_access: { description: "", deidentified: false },
-};
+function me(role: string, pages: string[], extra: Record<string, unknown> = {}) {
+  return {
+    user: { id: 1, email: `${role.toLowerCase()}@x.org`, full_name: `Asha ${role}`, role, role_label: role === "STAFF" ? "Operations Staff" : role[0] + role.slice(1).toLowerCase(),
+      is_active: 1, must_change_password: 0, created_at: "", last_login_at: null, employee_id: null, department: null, designation: null, ...extra },
+    csrf_token: "csrf-123", capabilities: ["dashboard.view", "query.run"], pages,
+    data_access: { description: "", deidentified: false, can_export: false },
+  };
+}
+const NURSE_PAGES = ["dashboard", "care.inpatients", "care.vitals", "care.medications", "care.allergies", "care.labs", "care.notes",
+  "analytics.care", "query", "history", "settings"];
 
 function renderAt(path: string) {
-  return render(<MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><AuthProvider><AppRoutes /></AuthProvider></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[path]} future={FUTURE}><AuthProvider><AppRoutes /></AuthProvider></MemoryRouter>);
 }
 
-describe("authentication flows", () => {
-  it("redirects unauthenticated users from protected pages to the login page", async () => {
+describe("authentication", () => {
+  it("redirects unauthenticated users to sign in", async () => {
     handler = () => ({ status: 401, body: { detail: "Not signed in" } });
     renderAt("/dashboard");
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
@@ -54,6 +61,7 @@ describe("authentication flows", () => {
       : url.includes("/register") ? { status: 201, body: { user: { email: "n@x.org", is_active: true }, message: "ok" } } : { status: 401, body: {} });
     renderAt("/register");
     const submit = await screen.findByRole("button", { name: "Create Account" });
+    expect(screen.queryByLabelText(/role/i)).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Full name"), "New Person");
     await userEvent.type(screen.getByLabelText("Email address"), "n@x.org");
     await userEvent.type(screen.getByLabelText("Password"), "weak");
@@ -62,7 +70,6 @@ describe("authentication flows", () => {
     expect(screen.getByText(/Use 10\+ characters/)).toBeInTheDocument();
     expect(screen.getByText("Passwords do not match.")).toBeInTheDocument();
     expect(calls.some((c) => c.url.endsWith("/api/auth/register"))).toBe(false);
-
     await userEvent.clear(screen.getByLabelText("Password"));
     await userEvent.type(screen.getByLabelText("Password"), "Str0ng!Passw0rd");
     await userEvent.clear(screen.getByLabelText("Confirm password"));
@@ -74,13 +81,43 @@ describe("authentication flows", () => {
     expect(await screen.findByText("Account created")).toBeInTheDocument();
   });
 
-  it("hides admin navigation and blocks admin pages for non-admin roles", async () => {
-    handler = (url) => (url.endsWith("/api/auth/me") ? { body: ME } : url.includes("/api/settings") ? { body: { settings: { theme: "system" } } } : { body: {} });
+  it("forces a temporary-password change before any other page", async () => {
+    handler = (url) => (url.endsWith("/api/auth/me") ? { body: me("NURSE", NURSE_PAGES, { must_change_password: 1 }) }
+      : url.includes("/api/settings") ? { body: { settings: { theme: "system" }, account: {}, access: { description: "", restricted_columns: {}, pages: [], table_count: 1 }, server: {} } } : { body: {} });
+    renderAt("/care-labs");
+    expect(await screen.findByText("Password change required")).toBeInTheDocument();
+    expect(screen.getByLabelText("Temporary password")).toBeInTheDocument();
+  });
+});
+
+describe("password visibility", () => {
+  it("toggles visibility without clearing the value", async () => {
+    render(<PasswordField label="Password" defaultValue="" />);
+    const input = screen.getByLabelText("Password") as HTMLInputElement;
+    expect(input.type).toBe("password");
+    await userEvent.type(input, "S3cret!pass");
+    await userEvent.click(screen.getByRole("button", { name: "Show password" }));
+    expect(input.type).toBe("text");
+    expect(input.value).toBe("S3cret!pass");
+    await userEvent.click(screen.getByRole("button", { name: "Hide password" }));
+    expect(input.type).toBe("password");
+    expect(input.value).toBe("S3cret!pass");
+  });
+});
+
+describe("role workspaces", () => {
+  it("renders only the server-provided navigation for the role", async () => {
+    handler = (url) => (url.endsWith("/api/auth/me") ? { body: me("NURSE", NURSE_PAGES) }
+      : url.includes("/api/settings") ? { body: { settings: { theme: "system" } } } : { body: {} });
     renderAt("/admin/users");
-    expect(await screen.findByText("You don't have access to this page")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Users & Roles/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: /Query Studio/ }).length).toBeGreaterThan(0);
-    expect(screen.getByText("Asha Nurse")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Access denied" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Back to my dashboard/ })).toHaveAttribute("href", "/dashboard");
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("link", { name: "Nursing Dashboard" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Patient Vitals" })).toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: /Users & Roles/ })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: /Billing/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Nurse workspace")).toBeInTheDocument();
   });
 });
 
@@ -88,53 +125,97 @@ const BASE: QueryResult = {
   status: "success", question: "beds by status", interpretation: "Computes COUNT from beds grouped by status.",
   interpretation_steps: ["Main table: beds"], sql: 'SELECT "status", COUNT(*) FROM "beds" GROUP BY 1', engine: "rule-based-fallback",
   engine_detail: "Rule-based pattern matcher (not an AI model)", columns: ["status", "count"],
-  rows: [["Cleaning", 64], ["Occupied", 62]], row_count: 2, truncated: false, duration_ms: 12, execution_ms: 1,
-  summary: "Returned 2 rows.", chart: null, error: null, error_code: null, clarification: null, warnings: [], history_id: 5, can_export: false,
+  rows: [["Cleaning", 64], ["Occupied", 62], ["Available", 59], ["Maintenance", 55]], row_count: 4, truncated: false, duration_ms: 12, execution_ms: 1,
+  summary: "Returned 4 rows.", answer: "Across 4 status groups, Cleaning has the highest number of beds (64).", kpi: null,
+  chart: null, error: null, error_code: null, clarification: null, warnings: [], history_id: 5, can_export: false,
 };
 
 describe("query results", () => {
-  it("shows engine, summary, a SQL toggle and the result table", async () => {
+  it("shows the answer, a chart with type selection, the table and hidden SQL", async () => {
     render(<ResultView result={BASE} showSqlDefault={false} canEditSql={false} onRunSql={() => {}} onClarify={() => {}} />);
+    expect(screen.getByTestId("answer")).toHaveTextContent("Cleaning has the highest number of beds (64)");
     expect(screen.getByText("Rule engine")).toBeInTheDocument();
-    expect(screen.getByText("Returned 2 rows.")).toBeInTheDocument();
+    const picker = screen.getByLabelText("Chart") as HTMLSelectElement;
+    const labels = [...picker.options].map((o) => o.textContent);
+    expect(labels[0]).toMatch(/^Auto/);
+    expect(labels).toEqual(expect.arrayContaining(["Bar", "Horizontal bar", "Pie", "Donut"]));
+    expect(labels).not.toContain("Scatter");  // incompatible with one measure
+    await userEvent.selectOptions(picker, "donut");
+    expect(picker.value).toBe("donut");
+    await userEvent.click(screen.getByRole("tab", { name: "Table" }));
+    expect(screen.getByRole("cell", { name: "Occupied" })).toBeInTheDocument();
     expect(screen.queryByText(/SELECT/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Show SQL" }));
     expect(screen.getByText(/SELECT "status"/)).toBeInTheDocument();
-    expect(screen.getByRole("cell", { name: "Occupied" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Export CSV" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
 
-  it("offers explicit alternatives for ambiguous questions", async () => {
+  it("uses a KPI card for single values", () => {
+    render(<ResultView showSqlDefault={false} canEditSql={false} onRunSql={() => {}} onClarify={() => {}}
+      result={{ ...BASE, columns: ["count"], rows: [[1200]], row_count: 1, answer: "There are 1,200 patients.",
+        kpi: { label: "Number of patients", value: 1200, display: "1,200" } }} />);
+    expect(screen.getByRole("group", { name: "Number of patients" })).toHaveTextContent("1,200");
+    expect(screen.queryByLabelText("Chart")).not.toBeInTheDocument();
+  });
+
+  it("offers explicit alternatives and an explicit 'run anyway' for partial understanding", async () => {
     const onClarify = vi.fn();
     render(<ResultView onClarify={onClarify} showSqlDefault={false} canEditSql={false} onRunSql={() => {}} result={{
-      ...BASE, status: "needs_clarification", sql: null, rows: [], clarification: { term: "visits", message: "Which do you mean?",
-        options: [{ label: "All clinical encounters", description: "", question: "how many encounters last month" },
-          { label: "Scheduled appointments", description: "", question: "how many appointments last month" }] } }} />);
-    await userEvent.click(screen.getByRole("button", { name: /Scheduled appointments/ }));
-    expect(onClarify).toHaveBeenCalledWith("how many appointments last month");
+      ...BASE, status: "needs_clarification", rows: [], clarification: { kind: "partial", term: null, message: "Not understood: 'zebras'.",
+        options: [{ label: "Run this interpretation anyway", description: "Computes COUNT", question: "lab orders for zebras", accept: true }] } }} />);
+    expect(screen.getByText("I only partly understood this question")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Run this interpretation anyway/ }));
+    expect(onClarify).toHaveBeenCalledWith("lab orders for zebras", true);
   });
 
-  it("reports restricted and failed queries without showing rows", () => {
+  it("reports restricted queries without rows", () => {
     render(<ResultView showSqlDefault={false} canEditSql={false} onRunSql={() => {}} onClarify={() => {}} result={{
-      ...BASE, status: "cannot_answer", error_code: "restricted", error: "This question needs data from diagnoses.", rows: [], sql: null, engine: null }} />);
+      ...BASE, status: "cannot_answer", error_code: "restricted", error: "This question needs data from diagnoses.", rows: [], sql: null, engine: null, answer: null }} />);
     expect(screen.getByText("Restricted data")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
+});
 
-  it("labels model-generated SQL with a verification notice", () => {
-    render(<ResultView showSqlDefault={false} canEditSql onRunSql={() => {}} onClarify={() => {}}
-      result={{ ...BASE, engine: "local-model", engine_detail: "ollama (local): qwen2.5:3b" }} />);
-    expect(screen.getByText("Local AI model")).toBeInTheDocument();
-    expect(screen.getByText(/check the SQL matches your intent/)).toBeInTheDocument();
+describe("Try asking", () => {
+  const SUGGESTIONS = ["How many patients are there?", "Encounters by department", "Monthly encounters", "Top 5 diagnoses",
+    "Average length of stay by admission type", "How many critical lab results in 2026", "Average SpO2 by ventilator status",
+    "Medication administration by status", "Severe allergies by substance", "Beds by status"];
+
+  it("is collapsed by default and fills the input without executing", async () => {
+    const onPick = vi.fn();
+    render(<TryAsking examples={SUGGESTIONS} onPick={onPick} />);
+    const toggle = screen.getByRole("button", { name: /Try asking/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("10");
+    expect(screen.getByRole("button", { name: "Beds by status", hidden: true })).toHaveAttribute("tabindex", "-1");
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    for (const s of SUGGESTIONS) expect(screen.getByRole("button", { name: s })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Top 5 diagnoses" }));
+    expect(onPick).toHaveBeenCalledWith("Top 5 diagnoses");
+    expect(calls.length).toBe(0); // nothing was sent to the server
   });
 });
 
-describe("charts", () => {
-  it("falls back to a table view and handles empty data", () => {
-    const { rerender } = render(<Chart kind="table" columns={["a", "b"]} rows={[["x", 1]]} x="a" y={["b"]} />);
-    expect(screen.getByRole("table")).toBeInTheDocument();
-    rerender(<Chart kind="bar" columns={["a", "b"]} rows={[]} x="a" y={["b"]} />);
-    expect(screen.getByText("No data")).toBeInTheDocument();
+describe("visualisations", () => {
+  it("offers line/area for time series and heatmap for matrix data", async () => {
+    const { unmount } = render(<ResultViz label="t" columns={["month", "n"]} rows={[["2024-01", 3], ["2024-02", 5], ["2024-03", 4]]} />);
+    let opts = [...(screen.getByLabelText("Chart") as HTMLSelectElement).options].map((o) => o.textContent);
+    expect(opts[0]).toBe("Auto (Line)");
+    expect(opts).toEqual(expect.arrayContaining(["Line", "Area", "Bar"]));
+    unmount();
+    render(<ResultViz label="m" columns={["ward_type", "status", "count"]} rows={[["ICU", "Occupied", 3], ["ICU", "Available", 2], ["Private", "Occupied", 4]]} />);
+    opts = [...(screen.getByLabelText("Chart") as HTMLSelectElement).options].map((o) => o.textContent);
+    expect(opts[0]).toBe("Auto (Heatmap)");
+    expect(opts).toEqual(expect.arrayContaining(["Grouped bar", "Stacked bar"]));
+    expect(screen.getByRole("img", { name: /Heatmap of count by ward_type and status/ })).toBeInTheDocument();
+  });
+
+  it("switching chart type keeps the same rows in the table", async () => {
+    const rows = [["A", 1], ["B", 2], ["C", 3]];
+    render(<ResultViz label="x" columns={["k", "v"]} rows={rows} />);
+    await userEvent.selectOptions(screen.getByLabelText("Chart"), "hbar");
+    await userEvent.click(screen.getByRole("tab", { name: "Table" }));
+    expect(screen.getAllByRole("row")).toHaveLength(4);
+    expect(screen.getByRole("cell", { name: "C" })).toBeInTheDocument();
   });
 });
