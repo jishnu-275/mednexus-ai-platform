@@ -14,12 +14,15 @@ import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import date
 
+import sqlglot
+from sqlglot import exp
+
 from app.config import get_settings
 from app.db.hospital import DATA_QUALITY_NOTES, HospitalDB
-from app.nl2sql import llm
+from app.nl2sql import answer, llm
 from app.nl2sql.ambiguity import check_ambiguity
-from app.nl2sql.rules import generate_rules
-from app.nl2sql.schema_index import link, related_tables, restricted_requests, schema_snippet
+from app.nl2sql.rules import generate_rules, parse_sort
+from app.nl2sql.schema_index import link, normalize, related_tables, restricted_requests, schema_snippet
 from app.nl2sql.summarize import suggest_chart, summarize
 from app.security.permissions import DataPolicy
 from app.sql.executor import QueryExecutionError, execute_validated
@@ -49,6 +52,8 @@ class PipelineResult:
     duration_ms: int = 0
     execution_ms: int = 0
     summary: str | None = None
+    answer: str | None = None  # direct natural-language answer built from the result rows
+    kpi: dict | None = None    # single-value results: rendered as a KPI card instead of a chart
     chart: dict | None = None
     error: str | None = None
     error_code: str | None = None
@@ -139,7 +144,7 @@ def _llm_tables(question_link, hospital: HospitalDB, policy: DataPolicy) -> list
 
 
 def run_question(question: str, hospital: HospitalDB, policy: DataPolicy, *, engine_pref: str | None = None,
-                 skip_ambiguity: bool = False) -> PipelineResult:
+                 skip_ambiguity: bool = False, accept_interpretation: bool = False) -> PipelineResult:
     settings = get_settings()
     started = time.perf_counter()
     question = normalize_question(question)
@@ -201,8 +206,10 @@ def run_question(question: str, hospital: HospitalDB, policy: DataPolicy, *, eng
     rule_plan = generate_rules(question, catalog, policy, linked, examples) \
         if engine_pref in {"hybrid", "auto", "rules"} else None
 
+    used_plan = None
+
     def use_rules(plan) -> bool:
-        nonlocal validated
+        nonlocal validated, used_plan
         try:
             validated = validate_sql(plan.sql, catalog, policy, settings.max_result_rows)
         except SQLValidationError as e:
@@ -211,15 +218,23 @@ def run_question(question: str, hospital: HospitalDB, policy: DataPolicy, *, eng
         res.engine = ENGINE_RULES
         res.engine_detail = "Rule-based pattern matcher (not an AI model)"
         res.interpretation_steps.extend(plan.interpretation)
+        used_plan = plan
         if not plan.confident:
-            res.warnings.append("Low-confidence interpretation: the rule engine did not use these words: "
-                                + ", ".join(plan.uncovered) + ". Check the SQL before relying on the result.")
+            res.warnings.append("You chose to run a partial interpretation. " + _plan_gaps(plan)
+                                + " Check the SQL before relying on the result.")
         return True
+
+    # Contradictory instructions are never guessed, whichever engine is selected.
+    if rule_plan and rule_plan.conflict and not accept_interpretation:
+        return done(_clarify_conflict(res, rule_plan, question))
 
     if engine_pref == "hybrid" and rule_plan and rule_plan.confident:
         use_rules(rule_plan)
+    elif accept_interpretation and rule_plan and not rule_plan.conflict:
+        use_rules(rule_plan)  # the user explicitly accepted the partial interpretation
 
     model_status = llm.status() if validated is None and engine_pref in {"hybrid", "auto", "llm"} else None
+    sort_intents, _ = parse_sort(normalize(question))
 
     # --- Local model --------------------------------------------------------------
     if model_status and model_status["available"]:
@@ -237,7 +252,11 @@ def run_question(question: str, hospital: HospitalDB, policy: DataPolicy, *, eng
                 errors.append(f"Model could not answer: {reason or 'no SQL produced'}")
                 break
             try:
-                validated = validate_sql(sql, catalog, policy, settings.max_result_rows)
+                candidate = validate_sql(sql, catalog, policy, settings.max_result_rows)
+                sort_problem = check_sort(candidate.sql, sort_intents)
+                if sort_problem:  # valid SQL that ignores the requested ordering is a wrong answer
+                    raise SQLValidationError(sort_problem, "sort_mismatch")
+                validated = candidate
                 res.engine = ENGINE_LLM
                 res.engine_detail = f"{model_status['provider']}: {model_status['model']}" + \
                     (" (self-corrected after validation error)" if attempt else "")
@@ -252,10 +271,12 @@ def run_question(question: str, hospital: HospitalDB, policy: DataPolicy, *, eng
 
     # --- Rule-based fallback ----------------------------------------------------------
     if validated is None and engine_pref in {"hybrid", "auto", "rules"}:
-        if rule_plan:
+        if rule_plan and rule_plan.confident:
             if use_rules(rule_plan) and errors:
-                res.warnings.append("Local model unavailable or unsuccessful; used rule-based fallback. "
-                                    + errors[-1])
+                res.warnings.append("Local model unavailable or unsuccessful; used the rule engine. " + errors[-1])
+        elif rule_plan:
+            # Partially understood: do NOT execute a materially different interpretation silently.
+            return done(_clarify_partial(res, rule_plan, question, errors))
         else:
             errors.append("The rule-based fallback does not support this question shape.")
 
@@ -286,7 +307,89 @@ def run_question(question: str, hospital: HospitalDB, policy: DataPolicy, *, eng
         res.warnings.append(f"Showing the first {out.row_count:,} rows; the full result is larger.")
     res.summary = summarize(out.columns, out.rows, out.truncated)
     res.chart = suggest_chart(out.columns, out.rows)
+    applied_sort = used_plan.sort if used_plan else _sql_sort(validated.sql)
+    composed = answer.compose(question, validated.sql, out.columns, out.rows, out.truncated, applied_sort)
+    res.answer, res.kpi = composed["answer"], composed["kpi"]
     return done(res)
+
+
+def _plan_gaps(plan) -> str:
+    parts = []
+    if plan.uncovered:
+        parts.append("Not understood: " + ", ".join(f"'{w}'" for w in plan.uncovered) + ".")
+    parts.extend(plan.issues)
+    return " ".join(parts)
+
+
+def _clarify_partial(res: PipelineResult, plan, question: str, errors: list[str]) -> PipelineResult:
+    res.status = "needs_clarification"
+    res.interpretation = describe_sql(plan.sql)
+    res.interpretation_steps.extend(plan.interpretation)
+    model_note = f" (The local model could not answer either: {errors[-1]})" if errors else ""
+    res.clarification = {
+        "kind": "partial",
+        "term": None,
+        "message": "I only partly understood this question. " + _plan_gaps(plan) + model_note +
+                   " Rephrase it, or run the closest interpretation shown below.",
+        "options": [{"label": "Run this interpretation anyway", "description": res.interpretation,
+                     "question": question, "accept": True}],
+    }
+    return res
+
+
+def _clarify_conflict(res: PipelineResult, plan, question: str) -> PipelineResult:
+    res.status = "needs_clarification"
+    q = normalize(question)
+    sorts, _ = parse_sort(q)
+    options = []
+    for keep in sorts:
+        rewritten = q
+        for other in sorts:
+            if other is not keep:
+                rewritten = re.sub(rf"(?<![a-z0-9]){re.escape(other.phrase)}(?![a-z0-9])", " ", rewritten)
+        rewritten = re.sub(r"\s+", " ", rewritten).strip()
+        label = ("Ascending" if keep.direction == "ASC" else "Descending") + f" ('{keep.phrase}')"
+        if rewritten not in [o["question"] for o in options]:
+            options.append({"label": label, "description": f"Sort {keep.target} {keep.direction.lower()}",
+                            "question": rewritten})
+    res.clarification = {"kind": "conflict", "term": None,
+                         "message": "This question contains contradictory instructions. " + " ".join(plan.issues)
+                                    + (" Which did you mean?" if options else " Please rephrase it."),
+                         "options": options}
+    return res
+
+
+def check_sort(sql: str, intents) -> str | None:
+    """Verify generated SQL honours an explicit, unambiguous sort direction in the question."""
+    directions = {i.direction for i in intents}
+    if len(directions) != 1 or any(i.target == "column" for i in intents):
+        return None
+    want = directions.pop()
+    got = _sql_sort(sql)
+    if got is None:
+        return f"The question asks for {'ascending' if want == 'ASC' else 'descending'} order but the SQL has no ORDER BY."
+    if got[1] != want:
+        return (f"The question asks for {'ascending' if want == 'ASC' else 'descending'} order but the SQL sorts "
+                f"{'ascending' if got[1] == 'ASC' else 'descending'}.")
+    return None
+
+
+def _sql_sort(sql: str) -> tuple[str, str] | None:
+    try:
+        tree = sqlglot.parse_one(sql, read="sqlite")
+    except sqlglot.errors.SqlglotError:
+        return None
+    order = tree.args.get("order")
+    if not order or not order.expressions:
+        return None
+    first = order.expressions[0]
+    direction = "DESC" if first.args.get("desc") else "ASC"
+    select = tree if isinstance(tree, exp.Select) else tree.find(exp.Select)
+    agg_aliases = {p.alias.lower() for p in (select.expressions if select is not None else [])
+                   if isinstance(p, exp.Alias) and p.find(exp.AggFunc)}
+    node = first.this
+    is_value = bool(node.find(exp.AggFunc)) or (isinstance(node, exp.Column) and node.name.lower() in agg_aliases)
+    return ("value" if is_value else "label"), direction
 
 
 def run_sql_text(sql: str, hospital: HospitalDB, policy: DataPolicy) -> PipelineResult:
@@ -311,5 +414,7 @@ def run_sql_text(sql: str, hospital: HospitalDB, policy: DataPolicy) -> Pipeline
     res.truncated, res.execution_ms = out.truncated, out.duration_ms
     res.summary = summarize(out.columns, out.rows, out.truncated)
     res.chart = suggest_chart(out.columns, out.rows)
+    composed = answer.compose("", validated.sql, out.columns, out.rows, out.truncated, _sql_sort(validated.sql))
+    res.answer, res.kpi = composed["answer"], composed["kpi"]
     res.duration_ms = int((time.perf_counter() - started) * 1000)
     return res

@@ -1,15 +1,35 @@
-"""Centralised role and data-access policy.
+"""Centralised role and data-access policy (default deny).
 
-Everything that decides "may this role do / see X" lives here and is enforced on the
-backend: route dependencies use ``CAPABILITIES``; the SQL validator, the SQLite
-authorizer, the explorer, analytics and exports all use ``DataPolicy``.
+Everything that decides "may this role do / see X" lives here and is enforced on the backend:
 
-Table groups were derived from the verified schema of the supplied database.
+* ``CAPABILITIES``  – feature/action permissions checked by route dependencies;
+* ``PAGES``         – the workspace pages (and navigation order) each role may open; the
+                      backend gates every workspace/analytics API by page, the frontend only
+                      renders what ``/api/auth/me`` returns;
+* ``POLICIES``      – table, column and row rules used by the SQL validator, the SQLite
+                      authorizer, the explorer, analytics, the chart builder and exports.
+
+Anything not listed is denied. Table groups were derived from the verified schema.
+
+"Limited" access in the requested permission matrix is implemented with explicit rules:
+
+* DOCTOR  – appointments without booking channel / wait time; pharmacy inventory without unit
+            cost; physician directory without consultation fees; no finance, payroll, workforce,
+            equipment, procurement, security or patient-feedback tables.
+* NURSE   – patients without home city; clinical notes limited to nursing-relevant note types
+            (row filter); appointments/pharmacy/doctor limits as for DOCTOR; no surgery, imaging,
+            radiology, finance, workforce, payroll or security tables; view-only (no export,
+            no SQL editing).
+* STAFF   – no patient, encounter, admission or other clinical tables; billing & insurance
+            without pre-authorisations (clinical decisions); workforce without qualifications
+            and years of experience; no payroll or security tables.
+* ANALYST – all clinical, operational and financial tables *de-identified*: names, dates of
+            birth, free-text fields and example values removed; no payroll or security tables.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 
@@ -22,8 +42,14 @@ class Role(str, Enum):
 
 
 ALL_ROLES = [r.value for r in Role]
+# Roles an administrator may assign through user management or invitations. ADMIN is
+# provisioned only through the CLI (``python -m app.cli create-admin``).
+EMPLOYEE_ROLES = ["DOCTOR", "NURSE", "STAFF", "ANALYST"]
 # Role assigned to public self-registration. Never taken from the request.
 SELF_REGISTRATION_ROLE = Role.ANALYST
+
+ROLE_LABELS = {"ADMIN": "Administrator", "DOCTOR": "Doctor", "NURSE": "Nurse", "STAFF": "Operations Staff",
+               "ANALYST": "Analyst"}
 
 # ---------------------------------------------------------------------------
 # Capabilities (feature-level permissions)
@@ -32,17 +58,20 @@ CAPABILITIES: dict[str, set[str]] = {
     "dashboard.view": set(ALL_ROLES),
     "query.run": set(ALL_ROLES),
     "query.edit_sql": {"ADMIN", "DOCTOR", "ANALYST"},
-    "explorer.view": set(ALL_ROLES),
+    "explorer.browse": {"ADMIN", "ANALYST"},          # generic all-tables browser
+    "records.view": set(ALL_ROLES),                    # table records, limited by DataPolicy
     "analytics.view": set(ALL_ROLES),
-    "analytics.builder": {"ADMIN", "DOCTOR", "ANALYST"},
+    "analytics.builder": set(ALL_ROLES),               # table scope limited per role (builder_tables)
     "export.results": {"ADMIN", "DOCTOR", "STAFF", "ANALYST"},
+    "patients.chart": {"ADMIN", "DOCTOR", "NURSE"},
     "history.view_own": set(ALL_ROLES),
     "history.view_all": {"ADMIN"},
-    "audit.view_own": set(ALL_ROLES),
     "audit.view_all": {"ADMIN"},
     "users.manage": {"ADMIN"},
+    "invitations.manage": {"ADMIN"},
     "uploads.manage": {"ADMIN"},
     "system.status": {"ADMIN"},
+    "system.settings": {"ADMIN"},
 }
 
 
@@ -55,7 +84,29 @@ def capabilities_for(role: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Data policy (table- and column-level)
+# Workspace pages per role (navigation order). Page ids are mapped to routes by the
+# frontend; their content (tables, metrics, analyses) is defined in services/workspaces.py.
+# ---------------------------------------------------------------------------
+PAGES: dict[str, list[str]] = {
+    "ADMIN": ["dashboard", "admin.users", "admin.invitations", "explorer", "analytics.all", "admin.imports",
+              "audit", "query", "history", "admin.system", "settings"],
+    "DOCTOR": ["dashboard", "clinical.patients", "clinical.encounters", "clinical.diagnoses", "clinical.labs",
+               "clinical.imaging_rx", "analytics.clinical", "query", "history", "settings"],
+    "NURSE": ["dashboard", "care.inpatients", "care.vitals", "care.medications", "care.allergies", "care.labs",
+              "care.notes", "analytics.care", "query", "history", "settings"],
+    "STAFF": ["dashboard", "ops.appointments", "ops.beds", "ops.equipment", "ops.pharmacy", "ops.procurement",
+              "ops.billing", "ops.workforce", "analytics.operations", "query", "history", "settings"],
+    "ANALYST": ["dashboard", "query", "explorer", "analytics.clinical", "analytics.operations",
+                "analytics.financial", "analytics.builder", "history", "settings"],
+}
+
+
+def can_open_page(role: str, page: str) -> bool:
+    return page in PAGES.get(role, [])
+
+
+# ---------------------------------------------------------------------------
+# Data policy (table-, column- and row-level)
 # ---------------------------------------------------------------------------
 REFERENCE = {"departments", "wards", "beds", "diagnosis_catalog", "lab_test_catalog",
              "medicine_catalog", "schema_dictionary", "dataset_manifest", "text2sql_examples"}
@@ -82,8 +133,13 @@ TABLE_GROUPS = {
     "Payroll": PAYROLL, "Finance": FINANCE, "Patient experience": EXPERIENCE,
     "Security": SECURITY,
 }
+_ALL_TABLES = set().union(*TABLE_GROUPS.values())
 
-# Direct identifiers and free text that de-identified roles must not see.
+NURSE_CARE = {"encounters", "diagnoses", "symptoms", "observations", "allergies", "immunizations",
+              "prescriptions", "prescription_items", "lab_orders", "lab_results", "clinical_notes",
+              "postoperative_care", "physiotherapy_sessions"}
+NURSING_NOTE_TYPES = ("Initial assessment", "Progress note", "Discharge summary")
+
 DIRECT_IDENTIFIERS = {
     "patients": {"first_name", "last_name", "date_of_birth"},
     "staff": {"first_name", "last_name"},
@@ -92,8 +148,14 @@ FREE_TEXT = {
     "patient_feedback": {"feedback_text"},
     "radiology_studies": {"report_text"},
     "discharge_summaries": {"final_diagnosis_summary"},
+    "clinical_notes": {"note_text"},
     "medical_imaging_metadata": {"storage_uri"},
+    # Example values in the data dictionary are real record values (e.g. a patient's first name).
+    "schema_dictionary": {"example_value"},
 }
+LIMITED_APPOINTMENTS = {"appointments": {"booking_channel", "wait_minutes"}}
+LIMITED_PHARMACY = {"pharmacy_inventory": {"unit_cost_inr"}}
+NO_FEES = {"doctors": {"consultation_fee_inr"}}
 
 
 @dataclass(frozen=True)
@@ -103,62 +165,75 @@ class RolePolicy:
     denied_columns: dict[str, frozenset[str]]
     description: str
     row_export: bool
-    # Aggregate-only roles get small-cell suppression hints in analytics.
     deidentified: bool = False
+    # table -> SQL condition (on that table's own permitted columns) every query is restricted to
+    row_filters: dict[str, str] = field(default_factory=dict)
+    # tables the custom chart builder may use (intersected with ``tables``)
+    builder_tables: frozenset[str] = frozenset()
 
 
-def _policy(role, tables, denied, description, export, deid=False) -> RolePolicy:
-    return RolePolicy(role=role, tables=frozenset(tables),
+def _merge(*maps: dict[str, set[str]]) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for m in maps:
+        for t, cols in m.items():
+            out.setdefault(t, set()).update(cols)
+    return out
+
+
+def _policy(role, tables, denied, description, export, deid=False, rows=None, builder=None) -> RolePolicy:
+    tables = frozenset(tables)
+    return RolePolicy(role=role, tables=tables,
                       denied_columns={t: frozenset(c) for t, c in denied.items()},
-                      description=description, row_export=export, deidentified=deid)
+                      description=description, row_export=export, deidentified=deid,
+                      row_filters=dict(rows or {}),
+                      builder_tables=frozenset((builder if builder is not None else tables)) & tables)
 
 
-_ALL_TABLES = set().union(*TABLE_GROUPS.values())
+_DOCTOR_TABLES = REFERENCE | PATIENT_DEMOGRAPHICS | CLINICAL | INPATIENT | {"appointments", "doctors",
+                                                                           "pharmacy_inventory"}
+_NURSE_TABLES = REFERENCE | PATIENT_DEMOGRAPHICS | INPATIENT | NURSE_CARE | {"appointments", "doctors",
+                                                                           "pharmacy_inventory"}
+_STAFF_TABLES = REFERENCE | OPERATIONS | {"staff", "staff_attendance", "doctors"} | \
+    (FINANCE - {"insurance_preauthorizations"}) | EXPERIENCE
 
 POLICIES: dict[str, RolePolicy] = {
     "ADMIN": _policy("ADMIN", _ALL_TABLES, {},
-                     "Full access to all hospital tables, user administration, uploads and audit.",
-                     export=True),
+                     "Full access to all hospital tables, user administration, invitations, imports, audit "
+                     "and system settings.", export=True),
     "DOCTOR": _policy(
-        "DOCTOR",
-        REFERENCE | PATIENT_DEMOGRAPHICS | CLINICAL | INPATIENT | {"appointments", "staff", "doctors"} | EXPERIENCE,
-        {},
-        "Clinical access: patients, encounters, diagnoses, labs, imaging, prescriptions, inpatient care. "
-        "No finance, payroll or security tables.",
-        export=True),
+        "DOCTOR", _DOCTOR_TABLES, _merge(LIMITED_APPOINTMENTS, LIMITED_PHARMACY, NO_FEES),
+        "Clinical access: patient records, encounters, diagnoses, laboratory, imaging, prescriptions and "
+        "inpatient care. Limited appointment and pharmacy views. No finance, payroll, workforce, "
+        "equipment, procurement or security data.",
+        export=True, builder=CLINICAL | INPATIENT | PATIENT_DEMOGRAPHICS | REFERENCE),
     "NURSE": _policy(
-        "NURSE",
-        REFERENCE | PATIENT_DEMOGRAPHICS | INPATIENT
-        | {"encounters", "diagnoses", "symptoms", "observations", "allergies", "immunizations",
-           "prescriptions", "prescription_items", "lab_orders", "lab_results", "clinical_notes",
-           "postoperative_care", "physiotherapy_sessions", "appointments", "staff", "doctors"},
-        {"doctors": {"consultation_fee_inr"}},
-        "Patient-care access: inpatient care, vitals, medications, allergies, labs and nursing notes. "
-        "No finance, surgery/imaging detail, payroll or security tables. No exports.",
-        export=False),
+        "NURSE", _NURSE_TABLES,
+        _merge({"patients": {"city"}}, LIMITED_APPOINTMENTS, LIMITED_PHARMACY, NO_FEES),
+        "Patient-care access: inpatients, vitals, medications, allergies, laboratory results and nursing "
+        "notes (initial assessments, progress notes, discharge summaries). No surgery or imaging detail, "
+        "finance, workforce, payroll or security data. View only — no exports.",
+        export=False,
+        rows={"clinical_notes": "note_type IN (" + ", ".join(f"'{t}'" for t in NURSING_NOTE_TYPES) + ")"},
+        builder=INPATIENT | NURSE_CARE | {"beds", "wards"}),
     "STAFF": _policy(
-        "STAFF",
-        REFERENCE | PATIENT_DEMOGRAPHICS | OPERATIONS | WORKFORCE | FINANCE | EXPERIENCE
-        | {"admissions", "encounters"},
-        {"patients": {"date_of_birth", "sex_at_birth", "blood_group"},
-         "admissions": {"discharge_disposition"},
-         "encounters": {"chief_complaint", "triage_level"},
-         "patient_feedback": {"feedback_text"}},
-        "Operational access: appointments, beds, equipment, pharmacy stock, procurement, workforce, "
-        "billing and insurance. Clinical detail is excluded.",
-        export=True),
+        "STAFF", _STAFF_TABLES,
+        _merge({"staff": {"qualification", "years_experience"}, "patient_feedback": {"feedback_text"},
+                "schema_dictionary": {"example_value"}}),
+        "Operational access: appointments, beds, equipment, pharmacy stock, procurement, billing and "
+        "insurance (no pre-authorisations), workforce overview and service feedback. No patient medical "
+        "records, clinical notes, payroll or security data.",
+        export=True, builder=OPERATIONS | FINANCE | EXPERIENCE | {"beds", "wards", "staff_attendance"}),
     "ANALYST": _policy(
-        "ANALYST",
-        _ALL_TABLES - SECURITY - PAYROLL - {"clinical_notes"},
-        {**DIRECT_IDENTIFIERS, **FREE_TEXT},
-        "De-identified analytical access: all clinical, operational and financial tables, with names, "
-        "dates of birth and free-text fields removed. No payroll, notes or security tables.",
+        "ANALYST", _ALL_TABLES - SECURITY - PAYROLL,
+        _merge(DIRECT_IDENTIFIERS, FREE_TEXT),
+        "De-identified analytical access: clinical, operational and financial tables with names, dates of "
+        "birth, free-text fields and example values removed. No payroll or security tables.",
         export=True, deid=True),
 }
 
 
 class DataPolicy:
-    """Answers table/column access questions for one role against the actual schema."""
+    """Answers table/column/row access questions for one role against the actual schema."""
 
     def __init__(self, role: str):
         if role not in POLICIES:
@@ -178,8 +253,14 @@ class DataPolicy:
     def denied_columns(self, table: str) -> frozenset[str]:
         return self.policy.denied_columns.get(table.lower(), frozenset())
 
+    def row_filter(self, table: str) -> str | None:
+        return self.policy.row_filters.get(table.lower())
+
     def allowed_tables(self, existing: list[str]) -> list[str]:
         return [t for t in existing if self.can_read_table(t)]
+
+    def can_build_on(self, table: str) -> bool:
+        return table.lower() in self.policy.builder_tables
 
     @property
     def can_export(self) -> bool:
@@ -192,10 +273,13 @@ def policy_matrix() -> list[dict]:
     for role, p in POLICIES.items():
         out.append({
             "role": role,
+            "label": ROLE_LABELS[role],
             "description": p.description,
             "capabilities": capabilities_for(role),
+            "pages": PAGES[role],
             "table_groups": [g for g, tables in TABLE_GROUPS.items() if tables & p.tables],
             "restricted_columns": {t: sorted(c) for t, c in p.denied_columns.items()},
+            "row_filters": dict(p.row_filters),
             "can_export": p.row_export and has_capability(role, "export.results"),
         })
     return out

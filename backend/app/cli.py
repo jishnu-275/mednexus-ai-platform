@@ -70,6 +70,31 @@ def cmd_create_admin(args) -> int:
     return 0
 
 
+def cmd_reset_password(args) -> int:
+    """Recovery path for any account, including administrators (whose passwords cannot be reset
+    through the web API). Prompts for the new password; it is never echoed or stored in plain text."""
+    get_appdb()
+    user = users.get_user_with_hash(args.email)
+    if not user:
+        print("No account with that email.")
+        return 1
+    password = getpass.getpass("New password: ")
+    if password != getpass.getpass("Confirm new password: "):
+        print("Passwords do not match.")
+        return 1
+    try:
+        users.set_password(user["id"], password)
+    except UserError as e:
+        print(f"Error: {e}")
+        return 1
+    from app.security.sessions import revoke_user_sessions
+    revoke_user_sessions(user["id"])
+    audit.record("PASSWORD_RESET", "success", actor_email="cli", target=f"user:{user['id']}",
+                 details={"target_email": user["email"], "via": "cli"})
+    print(f"Password updated for {user['email']}; existing sessions were signed out.")
+    return 0
+
+
 def cmd_seed_demo(args) -> int:
     get_appdb()
     domain = args.domain
@@ -97,9 +122,11 @@ def main(argv=None) -> int:
     ca.add_argument("--name")
     sd = sub.add_parser("seed-demo-users")
     sd.add_argument("--domain", default="demo.mednexus.local")
+    rp = sub.add_parser("reset-password")
+    rp.add_argument("--email", required=True)
     args = p.parse_args(argv)
     return {"status": cmd_status, "verify-original": cmd_verify, "create-admin": cmd_create_admin,
-            "seed-demo-users": cmd_seed_demo}[args.cmd](args)
+            "seed-demo-users": cmd_seed_demo, "reset-password": cmd_reset_password}[args.cmd](args)
 
 
 if __name__ == "__main__":

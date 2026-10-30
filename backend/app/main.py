@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import admin_users, auth, explorer, insights, query, uploads
+from app.api import admin_users, auth, explorer, insights, invitations, query, uploads, workspace
 from app.config import PROJECT_DIR, get_settings
 from app.db.appdb import get_appdb
 from app.db.hospital import get_hospital
@@ -81,7 +81,8 @@ async def unhandled(_: Request, exc: Exception):
     return JSONResponse({"detail": "An unexpected error occurred. The error has been logged."}, status_code=500)
 
 
-for r in (auth.router, admin_users.router, query.router, explorer.router, insights.router, uploads.router):
+for r in (auth.router, admin_users.router, invitations.admin_router, invitations.public_router, query.router,
+          explorer.router, insights.router, uploads.router, workspace.router):
     app.include_router(r)
 
 

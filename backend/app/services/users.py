@@ -8,11 +8,13 @@ import string
 
 from app.db.appdb import get_appdb
 from app.security.passwords import hash_password, password_problems
-from app.security.permissions import ALL_ROLES
+from app.security.permissions import ALL_ROLES, EMPLOYEE_ROLES
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
+EMPLOYEE_ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9\-_/]{1,31}$")
 PUBLIC_FIELDS = "id, email, full_name, role, is_active, must_change_password, registration_source, created_at, " \
-                "updated_at, last_login_at"
+                "updated_at, last_login_at, employee_id, department, designation"
+ADMIN_SOURCES = {"cli", "cli-demo", "test"}
 
 
 class UserError(ValueError):
@@ -62,24 +64,51 @@ def count_admins(active_only: bool = True) -> int:
         return conn.execute(q).fetchone()[0]
 
 
+def validate_employee_id(employee_id: str) -> str:
+    v = (employee_id or "").strip().upper()
+    if not EMPLOYEE_ID_RE.match(v):
+        raise UserError("Employee ID must be 2–32 letters, digits, '-', '_' or '/'.", "employee_id")
+    return v
+
+
 def create_user(full_name: str, email: str, password: str, role: str, *, source: str,
-                created_by: int | None = None, is_active: bool = True, must_change_password: bool = False) -> dict:
+                created_by: int | None = None, is_active: bool = True, must_change_password: bool = False,
+                employee_id: str | None = None, department: str | None = None, designation: str | None = None,
+                conn=None) -> dict:
+    """Create an account. ``conn`` lets the invitation flow create the user inside its own
+    transaction (atomic token consumption + account creation)."""
     name, email = validate_profile(full_name, email)
     if role not in ALL_ROLES:
         raise UserError("Unknown role.", "role")
+    if role == "ADMIN" and source not in ADMIN_SOURCES:
+        # Administrators are provisioned only through the CLI, never through an API.
+        raise UserError("Administrator accounts can only be provisioned by the command-line tool.", "role", 403)
     problems = password_problems(password, email, name)
     if problems:
         raise UserError(" ".join(problems), "password")
-    db = get_appdb()
-    with db.write_lock, db.session() as conn:
-        if conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
+    if employee_id is not None:
+        employee_id = validate_employee_id(employee_id)
+
+    def _insert(c) -> int:
+        if c.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
             raise UserError("An account with this email already exists.", "email", status=409)
-        cur = conn.execute(
+        if employee_id and c.execute("SELECT 1 FROM users WHERE employee_id = ?", (employee_id,)).fetchone():
+            raise UserError("An account with this employee ID already exists.", "employee_id", status=409)
+        cur = c.execute(
             "INSERT INTO users (email, full_name, password_hash, role, is_active, must_change_password,"
-            " registration_source, created_by) VALUES (?,?,?,?,?,?,?,?)",
-            (email, name, hash_password(password), role, int(is_active), int(must_change_password), source, created_by),
+            " registration_source, created_by, employee_id, department, designation) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (email, name, hash_password(password), role, int(is_active), int(must_change_password), source,
+             created_by, employee_id, department, designation),
         )
-        user_id = cur.lastrowid
+        return cur.lastrowid
+
+    if conn is not None:
+        user_id = _insert(conn)
+        row = conn.execute(f"SELECT {PUBLIC_FIELDS} FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row)
+    db = get_appdb()
+    with db.write_lock, db.session() as c:
+        user_id = _insert(c)
     return get_user(user_id)  # type: ignore[return-value]
 
 
@@ -88,14 +117,15 @@ def update_user(user_id: int, *, role: str | None = None, is_active: bool | None
     user = get_user(user_id)
     if not user:
         raise UserError("User not found.", status=404)
-    if role is not None and role not in ALL_ROLES:
-        raise UserError("Unknown role.", "role")
-    removing_admin = user["role"] == "ADMIN" and user["is_active"] and (
-        (role is not None and role != "ADMIN") or is_active is False)
-    if removing_admin and count_admins() <= 1:
-        raise UserError("At least one active administrator must remain.", status=409)
     if acting_user_id == user_id and (is_active is False or (role is not None and role != user["role"])):
         raise UserError("You cannot change your own role or deactivate your own account.", status=409)
+    if role is not None and role not in EMPLOYEE_ROLES:
+        # Covers the escalation path (employee -> ADMIN) and unknown roles alike.
+        raise UserError("Role must be one of Doctor, Nurse, Operations Staff or Analyst. Administrator "
+                        "accounts are provisioned only with the command-line tool.", "role", 403)
+    if user["role"] == "ADMIN" and ((role is not None and role != "ADMIN") or is_active is not None):
+        raise UserError("Administrator accounts are protected: their role and status cannot be changed here.",
+                        "role", 403)
     sets, params = [], []
     if role is not None:
         sets.append("role = ?"); params.append(role)

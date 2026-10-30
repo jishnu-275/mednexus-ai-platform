@@ -43,6 +43,10 @@ METRICS: dict[str, Metric] = {m.id: m for m in [
     Metric("total_patients", "Patients", "SELECT COUNT(*) FROM patients", description="Registered patients"),
     Metric("encounters_total", "Encounters", "SELECT COUNT(*) FROM encounters", description="All encounter types"),
     Metric("admissions_total", "Admissions", "SELECT COUNT(*) FROM admissions", description="Inpatient admissions"),
+    Metric("current_inpatients", "Current inpatients",
+           "SELECT COUNT(*) FROM admissions WHERE admission_datetime <= datetime('now') "
+           "AND discharge_datetime > datetime('now')",
+           description="Admitted and not yet discharged (as of now, UTC)"),
     Metric("avg_los", "Avg length of stay", "SELECT ROUND(AVG(length_of_stay_days), 1) FROM admissions", "days",
            "Mean admissions.length_of_stay_days"),
     Metric("bed_occupancy_pct", "Bed occupancy",
@@ -144,7 +148,43 @@ ANALYSES: dict[str, Analysis] = {a.id: a for a in [
              "SELECT infection_type, COUNT(*) AS events FROM infection_control_events "
              "WHERE classification = 'Hospital acquired' GROUP BY infection_type ORDER BY events DESC", "hbar",
              "infection_type", ("events",), "Infection-control events classified as hospital acquired."),
+    Analysis("allergies_by_severity", "Active allergies by severity", "Inpatient care",
+             "SELECT severity, COUNT(*) AS allergies FROM allergies WHERE status = 'Active' GROUP BY severity "
+             "ORDER BY CASE severity WHEN 'Severe' THEN 1 WHEN 'Moderate' THEN 2 WHEN 'Mild' THEN 3 ELSE 4 END",
+             "bar", "severity", ("allergies",), "Allergy records with status 'Active'."),
+    Analysis("allergies_by_substance", "Severe allergies by substance", "Inpatient care",
+             "SELECT substance, COUNT(*) AS severe_allergies FROM allergies WHERE severity = 'Severe' "
+             "AND substance <> 'No known allergy' GROUP BY substance ORDER BY severe_allergies DESC", "hbar",
+             "substance", ("severe_allergies",), "Allergy records with severity 'Severe'."),
+    Analysis("vitals_abnormal", "Abnormal vital-sign observations by type", "Inpatient care",
+             "SELECT observation_type, SUM(CASE WHEN flag = 'High' THEN 1 ELSE 0 END) AS high, "
+             "SUM(CASE WHEN flag = 'Low' THEN 1 ELSE 0 END) AS low FROM observations GROUP BY observation_type "
+             "ORDER BY high + low DESC", "hbar", "observation_type", ("high", "low"),
+             "Observations flagged High or Low."),
+    Analysis("notes_by_type", "Clinical notes by type", "Inpatient care",
+             "SELECT note_type, COUNT(*) AS notes FROM clinical_notes GROUP BY note_type ORDER BY notes DESC", "bar",
+             "note_type", ("notes",), "Notes visible to your role."),
+    Analysis("lab_priority", "Lab orders by priority and status", "Clinical",
+             "SELECT priority, SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) AS completed, "
+             "SUM(CASE WHEN status = 'Pending' THEN 1 ELSE 0 END) AS pending FROM lab_orders GROUP BY priority "
+             "ORDER BY CASE priority WHEN 'STAT' THEN 1 WHEN 'Urgent' THEN 2 ELSE 3 END", "bar", "priority",
+             ("completed", "pending"), "Laboratory order workload."),
+    Analysis("imaging_by_modality", "Imaging studies by modality", "Clinical",
+             "SELECT modality, COUNT(*) AS studies FROM radiology_studies GROUP BY modality ORDER BY studies DESC",
+             "bar", "modality", ("studies",), "Radiology studies performed or scheduled."),
+    Analysis("prescriptions_by_class", "Prescribed items by therapeutic class", "Clinical",
+             "SELECT m.therapeutic_class, COUNT(*) AS items FROM prescription_items i JOIN medicine_catalog m "
+             "ON m.medicine_id = i.medicine_id GROUP BY m.therapeutic_class ORDER BY items DESC", "hbar",
+             "therapeutic_class", ("items",), "Prescription line items."),
     # --- Operations -------------------------------------------------------------------
+    Analysis("purchase_orders_by_status", "Purchase orders by status", "Operations",
+             "SELECT status, COUNT(*) AS orders, ROUND(SUM(total_amount_inr), 0) AS total_inr FROM purchase_orders "
+             "GROUP BY status ORDER BY CASE status WHEN 'Raised' THEN 1 WHEN 'Approved' THEN 2 "
+             "WHEN 'Partially received' THEN 3 WHEN 'Received' THEN 4 ELSE 5 END", "bar", "status", ("orders",),
+             "Procurement pipeline."),
+    Analysis("staff_by_role", "Active staff by role", "Operations",
+             "SELECT role, COUNT(*) AS staff FROM staff WHERE employment_status = 'Active' GROUP BY role "
+             "ORDER BY staff DESC", "hbar", "role", ("staff",), "Hospital workforce (staff table)."),
     Analysis("appointments_monthly", "Appointments per month", "Operations",
              "SELECT substr(appointment_datetime, 1, 7) AS month, COUNT(*) AS appointments, "
              "SUM(CASE WHEN status = 'No-show' THEN 1 ELSE 0 END) AS no_shows FROM appointments "
@@ -206,24 +246,27 @@ ANALYSES: dict[str, Analysis] = {a.id: a for a in [
 ]}
 
 DASHBOARDS: dict[str, dict] = {
-    "ADMIN": {"title": "Administration overview",
+    "ADMIN": {"title": "Administration Dashboard",
               "metrics": ["total_patients", "encounters_total", "bed_occupancy_pct", "invoices_outstanding"],
               "charts": ["encounters_monthly", "beds_by_status"]},
-    "DOCTOR": {"title": "Clinical overview",
-               "metrics": ["encounters_total", "admissions_total", "avg_los", "critical_labs"],
+    "DOCTOR": {"title": "Doctor Dashboard",
+               "metrics": ["total_patients", "encounters_total", "current_inpatients", "admissions_total", "avg_los",
+                           "critical_labs"],
                "charts": ["encounters_monthly", "top_diagnoses", "ed_triage", "lab_flags"]},
-    "NURSE": {"title": "Ward & patient-care overview",
-              "metrics": ["bed_occupancy_pct", "beds_available", "icu_ventilated_pct", "active_severe_allergies",
-                          "med_admin_given_pct", "hai_count"],
-              "charts": ["beds_by_ward_type", "med_admin_status", "infections_by_type", "admissions_by_type"]},
-    "STAFF": {"title": "Operations overview",
-              "metrics": ["appointments_total", "no_show_pct", "avg_wait", "equipment_out_of_service",
-                          "low_stock_items", "maintenance_due_90d", "invoices_outstanding", "open_purchase_orders"],
-              "charts": ["appointments_monthly", "no_show_by_channel", "equipment_by_status", "invoices_by_status"],
+    "NURSE": {"title": "Nursing Dashboard",
+              "metrics": ["current_inpatients", "bed_occupancy_pct", "beds_available", "icu_ventilated_pct",
+                          "med_admin_given_pct", "active_severe_allergies", "critical_labs", "hai_count"],
+              "charts": ["beds_by_ward_type", "med_admin_status", "allergies_by_severity", "vitals_abnormal"]},
+    "STAFF": {"title": "Operations Dashboard",
+              "metrics": ["appointments_total", "no_show_pct", "beds_available", "bed_occupancy_pct",
+                          "equipment_out_of_service", "low_stock_items", "open_purchase_orders",
+                          "invoices_outstanding", "claims_rejection_pct", "staff_active"],
+              "charts": ["appointments_monthly", "beds_by_status", "equipment_by_status", "invoices_by_status"],
               "table": "low_stock"},
-    "ANALYST": {"title": "Analytics workspace",
-                "metrics": ["total_patients", "encounters_total", "avg_feedback", "claims_rejection_pct"],
-                "charts": ["encounters_monthly", "top_diagnoses", "claims_by_insurer", "feedback_by_category"]},
+    "ANALYST": {"title": "Analyst Dashboard",
+                "metrics": ["total_patients", "encounters_total", "avg_los", "no_show_pct", "avg_feedback",
+                            "claims_rejection_pct"],
+                "charts": ["encounters_monthly", "top_diagnoses", "no_show_by_channel", "claims_by_insurer"]},
 }
 
 

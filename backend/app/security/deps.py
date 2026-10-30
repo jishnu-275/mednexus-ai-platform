@@ -7,7 +7,7 @@ import hmac
 from fastapi import Depends, HTTPException, Request, status
 
 from app.config import get_settings
-from app.security.permissions import DataPolicy, has_capability
+from app.security.permissions import DataPolicy, can_open_page, has_capability
 from app.security.sessions import lookup_session
 from app.services import audit
 
@@ -46,6 +46,27 @@ def require(capability: str):
         return user
 
     return dep
+
+
+def require_page(page: str):
+    """Dependency factory: the role must be allowed to open this workspace page."""
+
+    def dep(request: Request, user: dict = Depends(current_user)) -> dict:
+        if user.get("must_change_password"):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "You must change your temporary password first.")
+        if not can_open_page(user["role"], page):
+            deny(request, user, f"page:{page}")
+        return user
+
+    return dep
+
+
+def deny(request: Request, user: dict, target: str, message: str | None = None):
+    """Audit and raise a 403 that never echoes restricted data."""
+    audit.record("ACCESS_DENIED", "denied", user=user, target=target, ip=client_ip(request),
+                 details={"path": request.url.path, "method": request.method})
+    raise HTTPException(status.HTTP_403_FORBIDDEN,
+                        message or f"Your role ({user['role']}) is not permitted to access this resource.")
 
 
 def data_policy(user: dict) -> DataPolicy:

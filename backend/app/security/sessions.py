@@ -51,7 +51,8 @@ def lookup_session(token: str) -> dict | None:
     with db.session() as conn:
         row = conn.execute(
             "SELECT s.id AS session_id, s.csrf_token, s.expires_at, u.id, u.email, u.full_name, u.role,"
-            " u.is_active, u.must_change_password, u.created_at, u.last_login_at"
+            " u.is_active, u.must_change_password, u.created_at, u.last_login_at, u.employee_id, u.department,"
+            " u.designation"
             " FROM sessions s JOIN users u ON u.id = s.user_id"
             " WHERE s.token_hash = ? AND s.revoked = 0",
             (hash_token(token),),

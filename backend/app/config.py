@@ -66,6 +66,25 @@ class Settings(BaseSettings):
     max_upload_mb: int = 20
     max_import_rows: int = 50000
 
+    # --- Employee invitations & email ----------------------------------------------
+    hospital_name: str = "MEDNEXUS Hospital"
+    # Base URL employees open; invitation links are <public_base_url>/invite#token=...
+    # (the token travels in the URL fragment so it never appears in server access logs).
+    public_base_url: str = "http://127.0.0.1:8010"
+    invitation_expiry_hours: int = 48
+    # "dev": emails are written to outbox_dir and NOT sent; the admin sees the link, clearly
+    # labelled as not delivered. "smtp": sent through the SMTP server below.
+    email_mode: str = "dev"
+    outbox_dir: Path = VAR_DIR / "outbox"
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    smtp_starttls: bool = True
+    smtp_ssl: bool = False
+    smtp_timeout_seconds: float = 15.0
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

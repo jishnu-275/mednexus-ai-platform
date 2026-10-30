@@ -1,14 +1,18 @@
-"""Role-based authorization across API endpoints and data."""
+"""Role-based access control: pages, endpoints, data, escalation and session revalidation."""
 
 import pytest
 
-from app.security.permissions import ALL_ROLES, POLICIES, DataPolicy
+from app.security.permissions import ALL_ROLES, EMPLOYEE_ROLES, PAGES, POLICIES, DataPolicy
+from tests.conftest import PASSWORD, login_client
 
 ADMIN_ONLY = [("GET", "/api/admin/users"), ("GET", "/api/admin/uploads"), ("GET", "/api/system/status"),
-              ("GET", "/api/history?scope=all"), ("GET", "/api/audit?scope=all")]
+              ("GET", "/api/history?scope=all"), ("GET", "/api/audit"), ("GET", "/api/admin/invitations"),
+              ("GET", "/api/admin/system")]
+NON_ADMIN = [r for r in ALL_ROLES if r != "ADMIN"]
 
 
-@pytest.mark.parametrize("role", [r for r in ALL_ROLES if r != "ADMIN"])
+# ----------------------------------------------------------------------------- endpoints
+@pytest.mark.parametrize("role", NON_ADMIN)
 @pytest.mark.parametrize("method,path", ADMIN_ONLY)
 def test_admin_endpoints_forbidden_for_other_roles(client_for, role, method, path):
     assert client_for(role).request(method, path).status_code == 403
@@ -20,11 +24,139 @@ def test_admin_endpoints_allowed_for_admin(client_for, method, path):
 
 
 @pytest.mark.parametrize("role", ALL_ROLES)
-def test_common_pages_available_to_all_roles(client_for, role):
+def test_shared_endpoints_available_to_every_role(client_for, role):
     c = client_for(role)
-    for path in ["/api/dashboard", "/api/explorer/tables", "/api/analytics", "/api/history", "/api/audit",
-                 "/api/settings", "/api/query/examples"]:
+    for path in ["/api/dashboard", "/api/history", "/api/settings", "/api/query/examples", "/api/workspace/nav"]:
         assert c.get(path).status_code == 200, (role, path)
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+def test_me_reports_server_side_pages(client_for, role):
+    me = client_for(role).get("/api/auth/me").json()
+    assert me["user"]["role"] == role and me["pages"] == PAGES[role]
+    assert me["user"]["role_label"]
+
+
+# ----------------------------------------------------------------------------- workspaces
+def test_each_role_has_a_distinct_workspace():
+    navs = {r: tuple(PAGES[r]) for r in ALL_ROLES}
+    assert len(set(navs.values())) == 5
+    assert "admin.users" in PAGES["ADMIN"] and all("admin.users" not in PAGES[r] for r in NON_ADMIN)
+    assert "clinical.patients" in PAGES["DOCTOR"] and "care.vitals" in PAGES["NURSE"]
+    assert "ops.billing" in PAGES["STAFF"] and "analytics.financial" in PAGES["ANALYST"]
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+def test_every_own_page_loads(client_for, role):
+    c = client_for(role)
+    for page in PAGES[role]:
+        r = c.get(f"/api/workspace/pages/{page}")
+        assert r.status_code == 200, (role, page, r.text)
+        body = r.json()
+        for m in body["metrics"]:
+            assert m["status"] == "ok", (role, page, m)
+        for t in body["tables"]:
+            assert t["accessible"], (role, page, t)
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+def test_foreign_pages_are_denied(client_for, role):
+    c = client_for(role)
+    others = {p for r in ALL_ROLES for p in PAGES[r]} - set(PAGES[role])
+    for page in others:
+        assert c.get(f"/api/workspace/pages/{page}").status_code == 403, (role, page)
+
+
+@pytest.mark.parametrize("role,page", [("DOCTOR", "analytics.financial"), ("NURSE", "analytics.operations"),
+                                       ("STAFF", "analytics.clinical"), ("ANALYST", "analytics.care")])
+def test_analytics_pages_gated(client_for, role, page):
+    assert client_for(role).get(f"/api/analytics?page={page}").status_code == 403
+
+
+@pytest.mark.parametrize("role,analysis,expected", [
+    ("DOCTOR", "invoices_by_status", 403), ("NURSE", "claims_by_insurer", 403), ("STAFF", "top_diagnoses", 403),
+    ("STAFF", "invoices_by_status", 200), ("ANALYST", "claims_by_insurer", 200), ("DOCTOR", "top_diagnoses", 200),
+    ("NURSE", "allergies_by_severity", 200)])
+def test_analysis_access_follows_workspace(client_for, role, analysis, expected):
+    assert client_for(role).get(f"/api/analytics/{analysis}").status_code == expected
+
+
+# ----------------------------------------------------------------------------- data matrix
+@pytest.mark.parametrize("role,table,allowed", [
+    ("DOCTOR", "patients", True), ("DOCTOR", "radiology_studies", True), ("DOCTOR", "invoices", False),
+    ("DOCTOR", "staff_payroll", False), ("DOCTOR", "staff", False), ("DOCTOR", "medical_equipment", False),
+    ("DOCTOR", "audit_logs", False), ("NURSE", "observations", True), ("NURSE", "medication_administration", True),
+    ("NURSE", "allergies", True), ("NURSE", "radiology_studies", False), ("NURSE", "surgeries", False),
+    ("NURSE", "invoices", False), ("NURSE", "staff_payroll", False), ("STAFF", "appointments", True),
+    ("STAFF", "medical_equipment", True), ("STAFF", "purchase_orders", True), ("STAFF", "invoices", True),
+    ("STAFF", "patients", False), ("STAFF", "encounters", False), ("STAFF", "clinical_notes", False),
+    ("STAFF", "insurance_preauthorizations", False), ("STAFF", "staff_payroll", False), ("STAFF", "audit_logs", False),
+    ("ANALYST", "diagnoses", True), ("ANALYST", "invoices", True), ("ANALYST", "staff_payroll", False),
+    ("ANALYST", "user_access_roles", False), ("ADMIN", "staff_payroll", True), ("ADMIN", "audit_logs", True)])
+def test_table_matrix(client_for, role, table, allowed):
+    assert DataPolicy(role).can_read_table(table) is allowed
+    r = client_for(role).get(f"/api/explorer/tables/{table}/rows?page_size=1")
+    assert r.status_code == (200 if allowed else 403), r.text
+
+
+def test_forbidden_table_access_is_audited_without_data(client_for):
+    from app.db.appdb import get_appdb
+    c = client_for("NURSE")
+    r = c.get("/api/explorer/tables/invoices/rows")
+    assert r.status_code == 403 and "INV" not in r.text
+    with get_appdb().session() as conn:
+        row = conn.execute("SELECT target FROM audit_events WHERE action='ACCESS_DENIED' ORDER BY id DESC LIMIT 1").fetchone()
+    assert row["target"] == "table:invoices"
+
+
+def test_restricted_columns_never_exposed_in_explorer(client_for):
+    c = client_for("ANALYST")
+    detail = c.get("/api/explorer/tables/patients").json()
+    names = {col["name"] for col in detail["columns"]}
+    assert not names & {"first_name", "last_name", "date_of_birth"} and detail["hidden_column_count"] == 3
+    rows = c.get("/api/explorer/tables/patients/rows?page_size=5").json()
+    assert "first_name" not in rows["columns"]
+    assert c.get("/api/explorer/tables/patients/rows?sort=first_name").status_code == 400
+    assert c.get("/api/explorer/tables/patients/rows?filter_column=last_name&filter_value=x").status_code == 400
+    assert c.get("/api/explorer/tables/patients/rows?search=Patel").json()["total"] == 0
+    assert client_for("DOCTOR").get("/api/explorer/tables/patients/rows?search=Patel").json()["total"] > 0
+    notes = c.get("/api/explorer/tables/clinical_notes/rows?page_size=1").json()
+    assert "note_text" not in notes["columns"]
+    dictionary = c.get("/api/explorer/tables/schema_dictionary/rows?page_size=1").json()
+    assert "example_value" not in dictionary["columns"]
+
+
+def test_limited_columns(client_for):
+    assert "booking_channel" not in client_for("DOCTOR").get("/api/explorer/tables/appointments/rows").json()["columns"]
+    assert "unit_cost_inr" not in client_for("NURSE").get("/api/explorer/tables/pharmacy_inventory/rows").json()["columns"]
+    assert "city" not in client_for("NURSE").get("/api/explorer/tables/patients/rows").json()["columns"]
+    assert "first_name" in client_for("NURSE").get("/api/explorer/tables/patients/rows").json()["columns"]
+    staff = client_for("STAFF").get("/api/explorer/tables/staff/rows").json()["columns"]
+    assert "qualification" not in staff and "first_name" in staff
+
+
+def test_nurse_note_row_filter_everywhere(client_for, hosp):
+    from tests.conftest import direct
+    c = client_for("NURSE")
+    detail = c.get("/api/explorer/tables/clinical_notes").json()
+    nt = next(col for col in detail["columns"] if col["name"] == "note_type")
+    assert set(nt["values"]) == {"Initial assessment", "Progress note", "Discharge summary"}
+    expected = direct(hosp, "SELECT COUNT(*) FROM clinical_notes WHERE note_type IN "
+                            "('Initial assessment','Progress note','Discharge summary')")[0][0]
+    assert detail["row_count"] == expected
+    assert c.get("/api/explorer/tables/clinical_notes/rows?filter_column=note_type&filter_value=Consultation")\
+        .json()["total"] == 0
+    q = c.mutate("POST", "/api/query/ask", json={"question": "clinical notes by note type"}).json()
+    assert q["status"] == "success" and {r[0] for r in q["rows"]} <= {"Initial assessment", "Progress note",
+                                                                         "Discharge summary"}
+
+
+def test_generic_explorer_listing_is_admin_and_analyst_only(client_for):
+    assert client_for("ADMIN").get("/api/explorer/tables").status_code == 200
+    # 57 tables minus payroll and the two security tables.
+    assert len(client_for("ANALYST").get("/api/explorer/tables").json()["tables"]) == 54
+    for role in ["DOCTOR", "NURSE", "STAFF"]:
+        assert client_for(role).get("/api/explorer/tables").status_code == 403
 
 
 def test_nurse_cannot_export(client_for):
@@ -32,7 +164,7 @@ def test_nurse_cannot_export(client_for):
     r = c.mutate("POST", "/api/query/ask", json={"question": "beds by status"}).json()
     assert r["status"] == "success" and r["can_export"] is False
     assert c.mutate("POST", "/api/query/export", json={"history_id": r["history_id"]}).status_code == 403
-    assert c.mutate("POST", "/api/analytics/beds_by_status/export").status_code == 403
+    assert c.mutate("POST", "/api/analytics/beds_by_ward_type/export").status_code == 403
 
 
 def test_staff_can_export_own_results(client_for):
@@ -40,9 +172,7 @@ def test_staff_can_export_own_results(client_for):
     r = c.mutate("POST", "/api/query/ask", json={"question": "beds by status"}).json()
     resp = c.mutate("POST", "/api/query/export", json={"history_id": r["history_id"]})
     assert resp.status_code == 200 and resp.text.startswith("status,")
-    # Another user's history entry is not exportable.
-    other = client_for("ANALYST")
-    assert other.mutate("POST", "/api/query/export", json={"history_id": r["history_id"]}).status_code == 404
+    assert client_for("ANALYST").mutate("POST", "/api/query/export", json={"history_id": r["history_id"]}).status_code == 404
 
 
 def test_edited_sql_capability(client_for):
@@ -52,105 +182,135 @@ def test_edited_sql_capability(client_for):
     assert r.json()["rows"] == [[1200]]
 
 
-def test_explorer_hides_tables_by_role(client_for):
-    staff = {t["name"] for t in client_for("STAFF").get("/api/explorer/tables").json()["tables"]}
-    assert "invoices" in staff and "diagnoses" not in staff and "staff_payroll" not in staff
-    nurse = {t["name"] for t in client_for("NURSE").get("/api/explorer/tables").json()["tables"]}
-    assert "icu_observations" in nurse and "invoices" not in nurse
-    analyst = {t["name"] for t in client_for("ANALYST").get("/api/explorer/tables").json()["tables"]}
-    assert "audit_logs" not in analyst and "clinical_notes" not in analyst and "diagnoses" in analyst
-    admin = client_for("ADMIN").get("/api/explorer/tables").json()
-    assert len(admin["tables"]) == 57 and admin["hidden_table_count"] == 0
-    assert client_for("STAFF").get("/api/explorer/tables/diagnoses").status_code == 404
-    assert client_for("STAFF").get("/api/explorer/tables/diagnoses/rows").status_code == 404
-
-
-def test_explorer_never_returns_restricted_columns(client_for):
-    r = client_for("ANALYST").get("/api/explorer/tables/patients/rows?page_size=5").json()
-    assert "first_name" not in r["columns"] and "date_of_birth" not in r["columns"]
-    assert set(r["restricted_columns"]) == {"first_name", "last_name", "date_of_birth"}
-    detail = client_for("ANALYST").get("/api/explorer/tables/patients").json()
-    fn = next(c for c in detail["columns"] if c["name"] == "first_name")
-    assert fn["restricted"] and fn["values"] is None
-    # Cannot sort, filter or search on restricted columns to infer values.
-    assert client_for("ANALYST").get("/api/explorer/tables/patients/rows?sort=first_name").status_code == 400
-    assert client_for("ANALYST").get(
-        "/api/explorer/tables/patients/rows?filter_column=last_name&filter_value=Patel").status_code == 400
-    s = client_for("ANALYST").get("/api/explorer/tables/patients/rows?search=Patel").json()
-    assert s["total"] == 0  # search covers permitted text columns only
-    assert client_for("DOCTOR").get("/api/explorer/tables/patients/rows?search=Patel").json()["total"] > 0
-
-
-def test_staff_column_restrictions(client_for):
-    r = client_for("STAFF").get("/api/explorer/tables/patients/rows?page_size=2").json()
-    assert "first_name" in r["columns"] and "date_of_birth" not in r["columns"]
-
-
 def test_query_history_is_private(client_for):
     d = client_for("DOCTOR")
     d.mutate("POST", "/api/query/ask", json={"question": "count patients"})
     mine = d.get("/api/history").json()["items"]
     assert mine and all(i["user_id"] == d.user["id"] for i in mine)
-    n = client_for("NURSE").get("/api/history").json()["items"]
-    assert all(i["user_id"] != d.user["id"] for i in n)
-    entry = mine[0]["id"]
-    assert client_for("NURSE").mutate("POST", f"/api/history/{entry}/rerun").status_code == 404
-    everyone = client_for("ADMIN").get("/api/history?scope=all").json()["items"]
-    assert any(i["user_id"] == d.user["id"] for i in everyone)
+    assert all(i["user_id"] != d.user["id"] for i in client_for("NURSE").get("/api/history").json()["items"])
+    assert client_for("NURSE").mutate("POST", f"/api/history/{mine[0]['id']}/rerun").status_code == 404
+    assert any(i["user_id"] == d.user["id"] for i in client_for("ADMIN").get("/api/history?scope=all").json()["items"])
 
 
-def test_role_change_takes_effect_and_revokes_sessions(client_for, anon):
-    from tests.conftest import PASSWORD, login_client
-    anon.post("/api/auth/register", json={"full_name": "Promote Me", "email": "promote@example.org",
-                                          "password": PASSWORD, "confirm_password": PASSWORD})
-    c = login_client("promote@example.org")
-    assert c.get("/api/explorer/tables/clinical_notes").status_code == 404
-    admin = client_for("ADMIN")
-    r = admin.mutate("PATCH", f"/api/admin/users/{c.user['id']}", json={"role": "DOCTOR"})
-    assert r.status_code == 200 and r.json()["user"]["role"] == "DOCTOR"
-    assert c.get("/api/auth/me").status_code == 401  # old session revoked
-    c2 = login_client("promote@example.org")
-    assert c2.get("/api/explorer/tables/clinical_notes").status_code == 200
-    admin.mutate("PATCH", f"/api/admin/users/{c.user['id']}", json={"is_active": False})
-    r = anon.post("/api/auth/login", json={"email": "promote@example.org", "password": PASSWORD})
-    assert r.status_code == 403
+def test_patient_chart_role_scoped(client_for):
+    doc = client_for("DOCTOR").get("/api/patients/PAT00001/chart").json()
+    titles = {s["title"]: s["status"] for s in doc["sections"]}
+    assert titles["Imaging"] in {"ok", "empty"} and "first_name" in doc["patient"]
+    nurse = client_for("NURSE").get("/api/patients/PAT00001/chart").json()
+    ntitles = {s["title"]: s["status"] for s in nurse["sections"]}
+    assert ntitles["Imaging"] == "restricted" and "city" not in nurse["patient"]
+    for role in ["STAFF", "ANALYST"]:
+        assert client_for(role).get("/api/patients/PAT00001/chart").status_code == 403
+    assert client_for("DOCTOR").get("/api/patients/PAT99999/chart").status_code == 404
+    assert client_for("DOCTOR").get("/api/patients/../etc/chart").status_code in {400, 404}
 
 
-def test_admin_cannot_lock_themselves_out(client_for):
-    admin = client_for("ADMIN")
-    r = admin.mutate("PATCH", f"/api/admin/users/{admin.user['id']}", json={"role": "ANALYST"})
-    assert r.status_code == 409
-    r = admin.mutate("PATCH", f"/api/admin/users/{admin.user['id']}", json={"is_active": False})
-    assert r.status_code == 409
+def test_inpatient_census(client_for, hosp):
+    from tests.conftest import direct
+    r = client_for("NURSE").get("/api/patients/inpatients").json()
+    expected = direct(hosp, "SELECT COUNT(*) FROM admissions WHERE admission_datetime <= datetime('now') "
+                            "AND discharge_datetime > datetime('now')")[0][0]
+    assert len(r["rows"]) == expected
+    assert client_for("STAFF").get("/api/patients/inpatients").status_code == 403
 
 
-def test_admin_creates_staff_account_with_temporary_password(client_for):
-    admin = client_for("ADMIN")
-    r = admin.mutate("POST", "/api/admin/users", json={"full_name": "Ward Nurse", "email": "ward.nurse@example.org",
-                                                       "role": "NURSE"})
+# ----------------------------------------------------------------------------- user management
+def _register(anon, email):
+    r = anon.post("/api/auth/register", json={"full_name": "Role Test", "email": email, "password": PASSWORD,
+                                              "confirm_password": PASSWORD})
     assert r.status_code == 201
-    assert r.json()["user"]["role"] == "NURSE" and r.json()["user"]["must_change_password"] == 1
-    assert r.json()["temporary_password"]
-    bad = admin.mutate("POST", "/api/admin/users", json={"full_name": "X Y", "email": "x@example.org", "role": "ROOT"})
-    assert bad.status_code == 400
+    return login_client(email)
+
+
+@pytest.mark.parametrize("start,new", [("DOCTOR", "NURSE"), ("NURSE", "STAFF"), ("ANALYST", "DOCTOR")])
+def test_admin_changes_employee_roles(client_for, anon, start, new):
+    from app.services import users
+    email = f"rc-{start.lower()}-{new.lower()}@example.org"
+    u = users.create_user("Role Change", email, PASSWORD, start, source="test")
+    c = login_client(email)
+    admin = client_for("ADMIN")
+    r = admin.mutate("PATCH", f"/api/admin/users/{u['id']}", json={"role": new})
+    assert r.status_code == 200 and r.json()["user"]["role"] == new
+    assert c.get("/api/auth/me").status_code == 401  # stale session revoked
+    me = login_client(email).get("/api/auth/me").json()
+    assert me["user"]["role"] == new and me["pages"] == PAGES[new]
+
+
+def test_admin_cannot_promote_employee_to_admin(client_for, anon):
+    from app.db.appdb import get_appdb
+    c = _register(anon, "escalate-me@example.org")
+    admin = client_for("ADMIN")
+    r = admin.mutate("PATCH", f"/api/admin/users/{c.user['id']}", json={"role": "ADMIN"})
+    assert r.status_code == 403
+    assert client_for("ADMIN").get("/api/admin/users").json()["users"]
+    assert c.get("/api/auth/me").json()["user"]["role"] == "ANALYST"
+    with get_appdb().session() as conn:
+        ev = conn.execute("SELECT action, outcome FROM audit_events WHERE action='ROLE_CHANGE' ORDER BY id DESC LIMIT 1").fetchone()
+    assert tuple(ev) == ("ROLE_CHANGE", "denied")
+    for bogus in ["admin", "Administrator", "ROOT", ""]:
+        assert admin.mutate("PATCH", f"/api/admin/users/{c.user['id']}", json={"role": bogus}).status_code in {400, 403}
+
+
+def test_assignable_roles_exclude_admin(client_for):
+    roles = [r["value"] for r in client_for("ADMIN").get("/api/admin/users").json()["assignable_roles"]]
+    assert roles == EMPLOYEE_ROLES and "ADMIN" not in roles
+
+
+def test_admin_accounts_are_protected(client_for):
+    from app.services import users
+    other = users.create_user("Second Admin", "second.admin@example.org", PASSWORD, "ADMIN", source="cli")
+    admin = client_for("ADMIN")
+    assert admin.mutate("PATCH", f"/api/admin/users/{other['id']}", json={"role": "DOCTOR"}).status_code == 403
+    assert admin.mutate("PATCH", f"/api/admin/users/{other['id']}", json={"is_active": False}).status_code == 403
+    assert admin.mutate("POST", f"/api/admin/users/{other['id']}/reset-password").status_code == 403
+    assert admin.mutate("PATCH", f"/api/admin/users/{admin.user['id']}", json={"role": "ANALYST"}).status_code == 409
+    listed = {u["id"]: u for u in admin.get("/api/admin/users").json()["users"]}
+    assert listed[other["id"]]["protected"] is True
+    login_client("second.admin@example.org")  # CLI-provisioned admin can sign in
+
+
+def test_admin_api_cannot_create_accounts_directly(client_for):
+    r = client_for("ADMIN").mutate("POST", "/api/admin/users", json={"full_name": "X Y", "email": "x@example.org",
+                                                                      "role": "DOCTOR"})
+    assert r.status_code in {404, 405}
+
+
+def test_service_layer_refuses_admin_outside_cli():
+    from app.services import users
+    from app.services.users import UserError
+    with pytest.raises(UserError):
+        users.create_user("Sneaky", "sneaky.admin@example.org", PASSWORD, "ADMIN", source="invitation")
+
+
+@pytest.mark.parametrize("role", NON_ADMIN)
+def test_non_admin_cannot_modify_roles(client_for, role):
+    target = client_for("ANALYST").user["id"]
+    assert client_for(role).mutate("PATCH", f"/api/admin/users/{target}", json={"role": "DOCTOR"}).status_code == 403
+
+
+def test_deactivation_blocks_sign_in(client_for, anon):
+    c = _register(anon, "deactivate-me@example.org")
+    client_for("ADMIN").mutate("PATCH", f"/api/admin/users/{c.user['id']}", json={"is_active": False})
+    assert c.get("/api/auth/me").status_code == 401
+    r = anon.post("/api/auth/login", json={"email": "deactivate-me@example.org", "password": PASSWORD})
+    assert r.status_code == 403
 
 
 def test_policies_are_least_privilege():
     assert POLICIES["ADMIN"].tables > POLICIES["DOCTOR"].tables
-    for role in ["DOCTOR", "NURSE", "STAFF", "ANALYST"]:
+    for role in NON_ADMIN:
         p = DataPolicy(role)
-        assert not p.can_read_table("staff_payroll"), role
-        assert not p.can_read_table("user_access_roles"), role
-    assert not DataPolicy("STAFF").can_read_table("clinical_notes")
-    assert not DataPolicy("NURSE").can_read_table("invoices")
-    assert not DataPolicy("ANALYST").can_read_column("patients", "first_name")
-    assert DataPolicy("ANALYST").can_read_column("patients", "city")
+        assert not p.can_read_table("staff_payroll") and not p.can_read_table("user_access_roles"), role
+    assert DataPolicy("NURSE").row_filter("clinical_notes")
+    assert not DataPolicy("ANALYST").can_read_column("clinical_notes", "note_text")
+    assert not DataPolicy("STAFF").can_build_on("diagnoses") and DataPolicy("STAFF").can_build_on("appointments")
+    assert DataPolicy("DOCTOR").can_build_on("encounters") and not DataPolicy("DOCTOR").can_build_on("invoices")
 
 
 def test_staff_and_analyst_dashboards_differ(client_for):
     s = client_for("STAFF").get("/api/dashboard").json()
     a = client_for("ANALYST").get("/api/dashboard").json()
-    assert s["title"] != a["title"]
-    assert {m["id"] for m in s["metrics"]}.isdisjoint({m["id"] for m in a["metrics"]})
-    assert "dataset" in a and "dataset" not in s
-    assert s["table"] and s["table"]["id"] == "low_stock"
+    assert s["title"] == "Operations Dashboard" and a["title"] == "Analyst Dashboard"
+    assert {m["id"] for m in s["metrics"]} != {m["id"] for m in a["metrics"]}
+    assert {c["id"] for c in s["charts"]} != {c["id"] for c in a["charts"]}
+    assert "dataset" in a and "dataset" not in s and s["table"]["id"] == "low_stock"

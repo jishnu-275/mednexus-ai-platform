@@ -61,8 +61,11 @@ def test_dashboard_api(client_for):
     d = client_for("ADMIN").get("/api/dashboard").json()
     assert d["system"]["database"]["available"] and d["system"]["database"]["original_unchanged"]
     assert d["data_period"]["from"].startswith("2024")
+    assert d["title"] == "Administration Dashboard" and "invitations" in d and "recent_admin_activity" in d
     n = client_for("NURSE").get("/api/dashboard").json()
-    assert "system" not in n and n["title"].startswith("Ward")
+    assert "system" not in n and n["title"] == "Nursing Dashboard"
+    titles = {r: client_for(r).get("/api/dashboard").json()["title"] for r in ["DOCTOR", "STAFF", "ANALYST"]}
+    assert titles == {"DOCTOR": "Doctor Dashboard", "STAFF": "Operations Dashboard", "ANALYST": "Analyst Dashboard"}
 
 
 def test_custom_builder(client_for, hosp):
@@ -84,8 +87,33 @@ def test_custom_builder(client_for, hosp):
     assert bad.status_code == 400
     bad = c.mutate("POST", "/api/analytics/custom/run", json={"table": "patients", "group_by": "last_name"})
     assert bad.status_code == 400
+    # Each role builds only on its own domain tables.
     assert client_for("STAFF").mutate("POST", "/api/analytics/custom/run",
-                                      json={"table": "beds", "group_by": "status"}).status_code == 403
+                                      json={"table": "beds", "group_by": "status"}).status_code == 200
+    assert client_for("STAFF").mutate("POST", "/api/analytics/custom/run",
+                                      json={"table": "diagnoses", "group_by": "status"}).status_code == 403
+    assert client_for("DOCTOR").mutate("POST", "/api/analytics/custom/run",
+                                       json={"table": "invoices", "group_by": "payment_status"}).status_code == 403
+    staff_tables = {t["name"] for t in client_for("STAFF").get("/api/analytics/builder/tables").json()["tables"]}
+    assert "appointments" in staff_tables and "patients" not in staff_tables
+
+
+def test_custom_builder_measures_and_split(client_for, hosp):
+    c = client_for("ANALYST")
+    for metric in ["sum", "avg", "min", "max"]:
+        r = c.mutate("POST", "/api/analytics/custom/run", json={"table": "admissions", "metric": metric,
+                                                                 "measure": "admission_type"})
+        assert r.status_code == 400  # non-numeric measure rejected
+    r = c.mutate("POST", "/api/analytics/custom/run", json={"table": "beds", "group_by": "bed_type",
+                                                             "split_by": "status"}).json()
+    assert r["columns"] == ["bed_type", "status", "count"]
+    assert sum(row[2] for row in r["rows"]) == direct(hosp, "SELECT COUNT(*) FROM beds")[0][0]
+    tables = c.get("/api/analytics/builder/tables").json()["tables"]
+    names = [t["name"] for t in tables]
+    assert names == sorted(names, key=str.casefold)
+    sev = next(col for t in tables if t["name"] == "allergies" for col in t["columns"] if col["name"] == "severity")
+    assert sev["values"] == ["Mild", "Moderate", "Severe", "Unknown"] or sev["values"][:3] == ["Mild", "Moderate",
+                                                                                                "Severe"]
 
 
 def test_analytics_export_applies_permissions(client_for):

@@ -26,6 +26,9 @@ router = APIRouter(prefix="/api", tags=["query"])
 class AskIn(BaseModel):
     question: str = Field(max_length=2000)
     clarified: bool = False
+    # Set only when the user explicitly chose "Run this interpretation anyway" for a partially
+    # understood question. Never applies to contradictory instructions.
+    accept_interpretation: bool = False
 
 
 class SqlIn(BaseModel):
@@ -100,7 +103,8 @@ def ask(body: AskIn, request: Request, user: dict = Depends(require("query.run")
     prefs = history.get_settings_for(user["id"])
     try:
         result = run_question(body.question, h, data_policy(user), engine_pref=prefs["nl_engine"],
-                              skip_ambiguity=body.clarified).to_dict()
+                              skip_ambiguity=body.clarified or body.accept_interpretation,
+                              accept_interpretation=body.accept_interpretation).to_dict()
     except QuestionError as e:
         raise HTTPException(400, str(e)) from e
     except HospitalDatabaseUnavailable as e:

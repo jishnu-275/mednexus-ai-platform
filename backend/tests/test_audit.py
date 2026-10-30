@@ -41,13 +41,27 @@ def test_no_passwords_or_tokens_in_audit():
     assert PASSWORD not in blob and '"token": "abc"' not in blob
 
 
-def test_audit_api_scopes(client_for):
-    nurse = client_for("NURSE")
-    mine = nurse.get("/api/audit").json()
-    assert mine["items"] and all(i["actor_email"] == nurse.user["email"] for i in mine["items"])
-    assert nurse.get("/api/audit?scope=all").status_code == 403
-    full = client_for("ADMIN").get("/api/audit?scope=all").json()
-    assert full["integrity"]["valid"] and full["total"] >= len(mine["items"])
+def test_audit_api_is_admin_only(client_for):
+    for role in ["DOCTOR", "NURSE", "STAFF", "ANALYST"]:
+        assert client_for(role).get("/api/audit").status_code == 403
+    full = client_for("ADMIN").get("/api/audit").json()
+    assert full["integrity"]["valid"] and full["total"] > 0
+    assert all(i["description"] for i in full["items"])
+    nurse_email = client_for("NURSE").user["email"]
+    filtered = client_for("ADMIN").get(f"/api/audit?actor={nurse_email}&action=LOGIN").json()
+    assert filtered["items"] and all(i["actor_email"] == nurse_email for i in filtered["items"])
+    assert client_for("ADMIN").get("/api/audit?q=ACCESS_DENIED").json()["total"] >= 1
+
+
+def test_role_change_audit_is_readable(client_for):
+    from app.services import users
+    u = users.create_user("Audit Target", "audit.target@example.org", "Str0ng!Passw0rd", "DOCTOR", source="test")
+    admin = client_for("ADMIN")
+    admin.mutate("PATCH", f"/api/admin/users/{u['id']}", json={"role": "NURSE"})
+    ev = admin.get("/api/audit?action=ROLE_CHANGE").json()["items"][0]
+    assert ev["details"]["previous_role"] == "DOCTOR" and ev["details"]["new_role"] == "NURSE"
+    assert ev["details"]["target_email"] == "audit.target@example.org"
+    assert "DOCTOR" in ev["description"] and "NURSE" in ev["description"]
 
 
 def test_audit_details_contain_no_patient_rows(client_for):

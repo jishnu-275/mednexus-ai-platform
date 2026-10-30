@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.config import PROJECT_DIR, Settings, get_settings
+from app.lib.ordering import sort_values
 
 SUPPLIED_DB_NAME = "Hospital_Compact_Varied.sqlite"
 
@@ -216,8 +217,8 @@ def introspect(conn: sqlite3.Connection) -> SchemaCatalog:
                 continue
             distinct = conn.execute(f'SELECT COUNT(DISTINCT "{c.name}") FROM "{t.name}"').fetchone()[0]
             if 0 < distinct <= 25:
-                c.categorical_values = [r[0] for r in conn.execute(
-                    f'SELECT DISTINCT "{c.name}" FROM "{t.name}" WHERE "{c.name}" IS NOT NULL ORDER BY 1')]
+                c.categorical_values = sort_values(t.name, c.name, [r[0] for r in conn.execute(
+                    f'SELECT DISTINCT "{c.name}" FROM "{t.name}" WHERE "{c.name}" IS NOT NULL')])
     return SchemaCatalog(tables)
 
 

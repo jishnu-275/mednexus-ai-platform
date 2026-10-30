@@ -55,7 +55,9 @@ def test_attacks_rejected_for_admin(hosp, sql):
     "SELECT COUNT(*) FROM patients WHERE first_name = 'Diya'",
     "SELECT city FROM patients ORDER BY last_name",
     "SELECT * FROM staff_payroll",
-    "SELECT * FROM clinical_notes",
+    "SELECT note_text FROM clinical_notes",
+    "SELECT n.note_text FROM clinical_notes n JOIN patients p ON p.patient_id = n.patient_id",
+    "SELECT example_value FROM schema_dictionary",
     "SELECT * FROM audit_logs",
 ])
 def test_restricted_data_rejected_for_analyst(hosp, sql):

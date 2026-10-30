@@ -114,6 +114,10 @@ def validate_sql(sql: str, catalog: SchemaCatalog, policy: DataPolicy, max_rows:
                 f"Statement contains a prohibited operation ({type(node).__name__.upper()}).", "forbidden")
 
     cte_names = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
+    shadowing = sorted(n for n in cte_names if catalog.get(n) is not None)
+    if shadowing:
+        # A CTE named like a real table could otherwise sidestep table-level rules.
+        raise SQLValidationError(f"CTE names may not reuse table names ({', '.join(shadowing)}).", "forbidden")
     tables: list[str] = []
     for t in tree.find_all(exp.Table):
         name = (t.name or "").lower()
@@ -174,6 +178,8 @@ def validate_sql(sql: str, catalog: SchemaCatalog, policy: DataPolicy, max_rows:
     if join_issues and strict_joins:
         raise SQLValidationError(" ".join(join_issues), "invalid_join")
 
+    qualified = apply_row_filters(qualified, catalog, policy, cte_names)
+
     # One extra row lets the executor detect (and report) truncation.
     limit_added = False
     if isinstance(qualified, QUERY_ROOTS) and not qualified.args.get("limit"):
@@ -184,6 +190,24 @@ def validate_sql(sql: str, catalog: SchemaCatalog, policy: DataPolicy, max_rows:
     final_sql = qualified.sql(dialect="sqlite", pretty=True)
     return ValidatedSQL(sql=final_sql, original_sql=sql.strip(), tables=tables, limit_added=limit_added,
                         notes=join_issues)
+
+
+def apply_row_filters(tree: exp.Expression, catalog: SchemaCatalog, policy: DataPolicy,
+                      cte_names: set[str]) -> exp.Expression:
+    """Row-level security: replace every reference to a row-filtered table with a subquery that
+    selects only the role's permitted columns and only the permitted rows. Aliases are kept, so
+    the rest of the (already qualified) query is unchanged."""
+    for t in list(tree.find_all(exp.Table)):
+        name = (t.name or "").lower()
+        cond = policy.row_filter(name)
+        if not cond or name in cte_names:
+            continue
+        info = catalog.get(name)
+        cols = ", ".join(f'"{c.name}"' for c in info.columns if policy.can_read_column(name, c.name))
+        sub = sqlglot.parse_one(f'SELECT {cols} FROM "{info.name}" WHERE {cond}', read="sqlite")
+        alias = t.alias_or_name
+        t.replace(exp.Subquery(this=sub, alias=exp.TableAlias(this=exp.to_identifier(alias, quoted=True))))
+    return tree
 
 
 def _is_key(catalog: SchemaCatalog, table: str, column: str) -> bool:

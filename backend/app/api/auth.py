@@ -8,9 +8,9 @@ from pydantic import BaseModel, Field
 from app.config import get_settings
 from app.security.deps import client_ip, current_user
 from app.security.passwords import DUMMY_HASH, MIN_LENGTH, verify_password
-from app.security.permissions import POLICIES, SELF_REGISTRATION_ROLE, capabilities_for
+from app.security.permissions import PAGES, POLICIES, ROLE_LABELS, SELF_REGISTRATION_ROLE, capabilities_for
 from app.security.sessions import create_session, revoke_session, revoke_user_sessions, throttle
-from app.services import audit, users
+from app.services import app_settings, audit, users
 from app.services.users import UserError
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -37,46 +37,57 @@ class ChangePasswordIn(BaseModel):
 
 
 def user_payload(user: dict, csrf: str | None = None) -> dict:
+    """Everything the frontend needs to render the workspace — decided server-side from the
+    role stored in the application database, never from anything the client sends."""
     policy = POLICIES[user["role"]]
     return {
-        "user": {k: user.get(k) for k in ("id", "email", "full_name", "role", "is_active", "must_change_password",
-                                           "created_at", "last_login_at")},
+        "user": {**{k: user.get(k) for k in ("id", "email", "full_name", "role", "is_active", "must_change_password",
+                                              "created_at", "last_login_at", "employee_id", "department",
+                                              "designation")},
+                 "role_label": ROLE_LABELS[user["role"]]},
         "csrf_token": csrf,
         "capabilities": capabilities_for(user["role"]),
-        "data_access": {"description": policy.description, "deidentified": policy.deidentified},
+        "pages": PAGES[user["role"]],
+        "data_access": {"description": policy.description, "deidentified": policy.deidentified,
+                        "can_export": policy.row_export},
     }
+
+
+def _registration_mode() -> str:
+    return app_settings.get("registration_mode")
 
 
 @router.get("/registration-info")
 def registration_info():
-    s = get_settings()
     return {
-        "mode": s.registration_mode,
+        "mode": _registration_mode(),
         "default_role": SELF_REGISTRATION_ROLE.value,
         "password_rules": [f"At least {MIN_LENGTH} characters", "Upper- and lowercase letters", "A digit",
                            "A symbol", "Not a common password"],
         "password_reset": "Self-service email reset is not configured. An administrator can issue a temporary "
-                          "password from User Management; you will be asked to change it at next sign-in.",
+                          "password from Users & Roles; you will be asked to change it at next sign-in.",
+        "employee_note": "Doctors, nurses and operations staff join through an invitation sent by a hospital "
+                         "administrator.",
     }
 
 
 @router.post("/register", status_code=201)
 def register(body: RegisterIn, request: Request):
-    s = get_settings()
+    mode = _registration_mode()
     ip = client_ip(request)
-    if s.registration_mode == "disabled":
+    if mode == "disabled":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Public registration is disabled. Contact an administrator.")
     if body.password != body.confirm_password:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, {"message": "Passwords do not match.",
                                                           "field": "confirm_password"})
     try:
         user = users.create_user(body.full_name, body.email, body.password, SELF_REGISTRATION_ROLE.value,
-                                 source="self", is_active=(s.registration_mode == "open"))
+                                 source="self", is_active=(mode == "open"))
     except UserError as e:
         audit.record("REGISTER", "failed", actor_email=users.normalize_email(body.email), ip=ip,
                      details={"reason": str(e) if e.field != "password" else "weak password"})
         raise HTTPException(e.status, {"message": str(e), "field": e.field}) from e
-    details = {"assigned_role": user["role"], "mode": s.registration_mode}
+    details = {"assigned_role": user["role"], "mode": mode}
     if body.role and body.role.upper() != SELF_REGISTRATION_ROLE.value:
         details["ignored_requested_role"] = body.role[:20]
     audit.record("REGISTER", "success", user=user, ip=ip, target=f"user:{user['id']}", details=details)
@@ -111,7 +122,8 @@ def login(body: LoginIn, request: Request, response: Response):
     response.set_cookie(s.cookie_name, token, httponly=True, samesite="lax", secure=s.cookie_secure,
                         max_age=s.session_hours * 3600, path="/")
     audit.record("LOGIN", "success", user=user, ip=ip)
-    return user_payload(user, csrf)
+    # Re-read so the response carries this sign-in's timestamp (was "—" after a first login).
+    return user_payload(users.get_user(user["id"]), csrf)
 
 
 @router.post("/logout")

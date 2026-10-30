@@ -1,17 +1,22 @@
 """Schema-aware data explorer.
 
-Tables, columns and records are filtered by the caller's data policy. Restricted columns are
-listed as restricted (so the schema is understandable) but their values are never returned.
-All record queries are built from validated identifiers and parameterised values, then run
-through the same validator and secure executor as Query Studio.
+* Listing every readable table is a browsing capability (Administrator, Analyst).
+* Table detail and records are available for any table the caller's DataPolicy allows — the
+  workspace pages of every role use these endpoints.
+* Forbidden tables return 403 (audited). Restricted columns are never returned: not in schema
+  responses, not in records, and they cannot be sorted, filtered or searched on. Only a count of
+  hidden columns is disclosed.
+* Row-level filters (e.g. nurse-visible note types) apply to counts, values and records because
+  every query goes through the validator and secure executor.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.db.hospital import DATA_QUALITY_NOTES, get_hospital
-from app.security.deps import data_policy, require
+from app.lib.ordering import sort_values
+from app.security.deps import data_policy, deny, require
 from app.security.permissions import TABLE_GROUPS
 from app.sql.executor import QueryExecutionError, run_sql
 from app.sql.validator import SQLValidationError
@@ -36,8 +41,23 @@ def _group_of(table: str) -> str:
     return "Other"
 
 
+def _readable_table(h, request: Request, user: dict, name: str):
+    t = h.require().get(name)
+    if t is None:
+        raise HTTPException(404, "Table not found.")
+    if not data_policy(user).can_read_table(t.name):
+        deny(request, user, f"table:{t.name}", "This table is not available to your role.")
+    return t
+
+
+def _row_count(h, policy, t) -> int:
+    if policy.row_filter(t.name):
+        return run_sql(h, f'SELECT COUNT(*) FROM "{t.name}"', policy, max_rows=1).rows[0][0]
+    return t.row_count
+
+
 @router.get("/tables")
-def tables(user: dict = Depends(require("explorer.view"))):
+def tables(user: dict = Depends(require("explorer.browse"))):
     h = _hospital()
     policy = data_policy(user)
     catalog = h.require()
@@ -46,49 +66,53 @@ def tables(user: dict = Depends(require("explorer.view"))):
         if not policy.can_read_table(t.name):
             hidden += 1
             continue
-        out.append({"name": t.name, "group": _group_of(t.name), "row_count": t.row_count,
-                    "column_count": len(t.columns),
-                    "restricted_columns": sorted(policy.denied_columns(t.name)),
+        out.append({"name": t.name, "group": _group_of(t.name), "row_count": _row_count(h, policy, t),
+                    "column_count": len([c for c in t.columns if policy.can_read_column(t.name, c.name)]),
+                    "hidden_column_count": len(policy.denied_columns(t.name)),
                     "has_quality_notes": t.name in DATA_QUALITY_NOTES})
-    return {"tables": sorted(out, key=lambda x: (x["group"], x["name"])), "hidden_table_count": hidden,
+    return {"tables": sorted(out, key=lambda x: (x["group"].lower(), x["name"].lower())), "hidden_table_count": hidden,
             "source": "working copy of the supplied database (read-only for queries)"}
 
 
 @router.get("/tables/{name}")
-def table_detail(name: str, user: dict = Depends(require("explorer.view"))):
+def table_detail(name: str, request: Request, user: dict = Depends(require("records.view"))):
     h = _hospital()
     policy = data_policy(user)
-    t = h.require().get(name)
-    if not t or not policy.can_read_table(t.name):
-        raise HTTPException(404, "Table not found or not available to your role.")
+    t = _readable_table(h, request, user, name)
+    filtered = bool(policy.row_filter(t.name))
     cols = []
     for c in t.columns:
-        restricted = not policy.can_read_column(t.name, c.name)
+        if not policy.can_read_column(t.name, c.name):
+            continue
+        values = c.categorical_values
+        if values and filtered:  # only values present in the rows this role may see
+            values = [r[0] for r in run_sql(h, f'SELECT DISTINCT "{c.name}" FROM "{t.name}" WHERE "{c.name}" IS NOT '
+                                               "NULL", policy, max_rows=100).rows]
         cols.append({
             "name": c.name, "type": c.type or "TEXT", "nullable": c.nullable, "key_hint": c.key_hint,
             "references": ({"table": c.references[0], "column": c.references[1]}
                            if c.references and policy.can_read_table(c.references[0]) else None),
-            "is_date": c.is_date, "restricted": restricted,
-            "null_count": None if restricted else c.null_count,
-            "values": None if restricted else c.categorical_values,
+            "is_date": c.is_date, "null_count": None if filtered else c.null_count,
+            "values": sort_values(t.name, c.name, values) if values else None,
         })
     incoming = [r for r in h.require().relationships()
-                if r["to_table"] == t.name and policy.can_read_table(r["from_table"])]
-    return {"name": t.name, "group": _group_of(t.name), "row_count": t.row_count, "primary_key": t.primary_key,
-            "columns": cols, "referenced_by": incoming, "quality_notes": DATA_QUALITY_NOTES.get(t.name, [])}
+                if r["to_table"] == t.name and policy.can_read_table(r["from_table"])
+                and policy.can_read_column(r["from_table"], r["from_column"])]
+    return {"name": t.name, "group": _group_of(t.name), "row_count": _row_count(h, policy, t),
+            "primary_key": t.primary_key if policy.can_read_column(t.name, t.primary_key or "") else None,
+            "columns": cols, "hidden_column_count": len(policy.denied_columns(t.name)),
+            "row_filtered": filtered, "referenced_by": incoming, "quality_notes": DATA_QUALITY_NOTES.get(t.name, [])}
 
 
 @router.get("/tables/{name}/rows")
-def table_rows(name: str, user: dict = Depends(require("explorer.view")),
+def table_rows(name: str, request: Request, user: dict = Depends(require("records.view")),
                page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
                sort: str | None = None, direction: str = Query("asc", pattern="^(asc|desc)$"),
                search: str | None = Query(None, max_length=100),
                filter_column: str | None = None, filter_op: str = "eq", filter_value: str | None = None):
     h = _hospital()
     policy = data_policy(user)
-    t = h.require().get(name)
-    if not t or not policy.can_read_table(t.name):
-        raise HTTPException(404, "Table not found or not available to your role.")
+    t = _readable_table(h, request, user, name)
     visible = [c for c in t.columns if policy.can_read_column(t.name, c.name)]
     names = {c.name for c in visible}
     ident = lambda c: '"' + c + '"'  # noqa: E731 - identifiers come from the catalog, not the request
@@ -126,11 +150,11 @@ def table_rows(name: str, user: dict = Depends(require("explorer.view")),
     except (SQLValidationError, QueryExecutionError) as e:
         raise HTTPException(400, str(e)) from e
     return {"columns": res.columns, "rows": res.rows, "total": total, "page": page, "page_size": page_size,
-            "restricted_columns": sorted(policy.denied_columns(t.name))}
+            "hidden_column_count": len(policy.denied_columns(t.name))}
 
 
 @router.get("/relationships")
-def relationships(user: dict = Depends(require("explorer.view"))):
+def relationships(user: dict = Depends(require("explorer.browse"))):
     h = _hospital()
     policy = data_policy(user)
     rels = [r for r in h.require().relationships()

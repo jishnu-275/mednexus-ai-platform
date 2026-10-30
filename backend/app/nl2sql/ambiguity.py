@@ -49,11 +49,11 @@ RULES: list[AmbiguityRule] = [
         question="Which financial measure should be used for revenue?",
         alternatives=(
             Alternative("Net amount invoiced", "Sum of invoices.net_amount_inr (billed, regardless of payment).",
-                        "net invoiced amount", ("invoices",)),
+                        "total net amount of invoices", ("invoices",)),
             Alternative("Payments received", "Sum of successful payments.amount_inr.",
-                        "successful payment amount", ("payments",)),
+                        "total amount of successful payments", ("payments",)),
             Alternative("Approved insurance claims", "Sum of insurance_claims.approved_amount_inr.",
-                        "approved insurance claim amount", ("insurance_claims",)),
+                        "total approved amount of insurance claims", ("insurance_claims",)),
         )),
     AmbiguityRule(
         term=r"\bprocedures?\b",

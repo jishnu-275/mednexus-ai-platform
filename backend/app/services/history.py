@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from app.db.appdb import get_appdb
+from app.lib import fuzzy
 
 DEFAULT_SETTINGS = {"nl_engine": "hybrid", "show_sql_by_default": False, "page_size": 25, "theme": "system",
                     "voice_input": True}
@@ -27,22 +28,32 @@ def save(user_id: int, result: dict, origin: str = "query_studio") -> int:
         return cur.lastrowid
 
 
+FUZZY_CANDIDATES = 5000  # most recent entries considered by a fuzzy search
+
+
 def list_history(user_id: int | None, limit: int = 50, offset: int = 0, status: str | None = None,
                  search: str | None = None) -> dict:
+    """User-scoped history. With ``search``, results are typo-tolerant and ranked by match
+    strength (exact question > exact words > partial words > spelling variants), newest first
+    within the same strength. Scoping and status filters are applied in SQL before matching,
+    so another user's history can never appear."""
     where, params = [], []
     if user_id is not None:
         where.append("h.user_id = ?"); params.append(user_id)
     if status:
         where.append("h.status = ?"); params.append(status)
-    if search:
-        where.append("h.question LIKE ?"); params.append(f"%{search}%")
     clause = (" WHERE " + " AND ".join(where)) if where else ""
+    select = (f"SELECT h.*, u.email AS user_email, u.full_name AS user_name FROM query_history h"
+              f" JOIN users u ON u.id = h.user_id{clause} ORDER BY h.id DESC")
     with get_appdb().session() as conn:
+        if search and fuzzy.normalize(search):
+            rows = conn.execute(f"{select} LIMIT ?", (*params, FUZZY_CANDIDATES)).fetchall()
+            scored = [(fuzzy.score(search, r["question"]), r) for r in rows]
+            matched = sorted([(s, r) for s, r in scored if s > 0], key=lambda x: (-x[0], -x[1]["id"]))
+            page = [{**dict(r), "match_score": s} for s, r in matched[offset: offset + limit]]
+            return {"total": len(matched), "items": page, "search": "fuzzy"}
         total = conn.execute(f"SELECT COUNT(*) FROM query_history h{clause}", params).fetchone()[0]
-        rows = conn.execute(
-            f"SELECT h.*, u.email AS user_email, u.full_name AS user_name FROM query_history h"
-            f" JOIN users u ON u.id = h.user_id{clause} ORDER BY h.id DESC LIMIT ? OFFSET ?",
-            (*params, limit, offset)).fetchall()
+        rows = conn.execute(f"{select} LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
     return {"total": total, "items": [dict(r) for r in rows]}
 
 

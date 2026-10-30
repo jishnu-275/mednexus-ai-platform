@@ -21,6 +21,8 @@ os.environ.update({
     "MEDNEXUS_APP_DB": str(_TMP / "app.sqlite"),
     "MEDNEXUS_BACKUP_DIR": str(_TMP / "backups"),
     "MEDNEXUS_UPLOAD_DIR": str(_TMP / "uploads"),
+    "MEDNEXUS_OUTBOX_DIR": str(_TMP / "outbox"),
+    "MEDNEXUS_EMAIL_MODE": "dev",
     "MEDNEXUS_NL_ENGINE": os.environ.get("MEDNEXUS_TEST_NL_ENGINE", "rules"),
     "MEDNEXUS_REGISTRATION_MODE": "open",
     "MEDNEXUS_LOGIN_MAX_FAILURES": "5",
@@ -103,7 +105,9 @@ def anon(hosp):
 
 @pytest.fixture(autouse=True)
 def _reset_throttle():
+    from app.security.ratelimit import invitation_limiter
     throttle._failures.clear()
+    invitation_limiter.reset()
     yield
 
 
