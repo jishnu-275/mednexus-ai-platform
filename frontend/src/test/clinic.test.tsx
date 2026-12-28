@@ -95,4 +95,72 @@ describe("clinical workflows UI", () => {
     expect(body.role).toBeUndefined();
     expect(body.first_name).toBe("Meera");
   });
+  const REC = { patient: { patient_id: "PAT00041", full_name: "Ravi Kumar", date_of_birth: "1970-01-01", sex: "Male" },
+    categories: ["demographics", "allergies", "history", "labs", "medications", "orders", "radiology", "vitals", "notes", "emergency"],
+    access_basis: "assigned", can_document: true, care_team: [], doc_types: [], grants: [], orders: [], allergies: [] };
+  const AI = { generation_id: "g1", patient_id: "PAT00041", generated_at: "2026-12-28T10:00:00+05:30", model: "qwen2.5:3b",
+    ai_status: "ok", ai_message: null, observations_used: true, categories_used: ["allergies", "labs"], elapsed_ms: 4200, dropped: [],
+    summary: { patient: { age: 56, sex: "Male" }, documented: [{ label: "Allergies", items: ["Penicillin — rash (Severe, Active)"] }], interpretation: ["Possible anaemia worth review."] },
+    safety_alerts: [{ level: "critical", kind: "allergy", title: "Allergy: Penicillin", detail: "rash; severity Severe", source: "Allergy record" }],
+    next_steps: [{ id: "step-1", step: "Repeat examination", rationale: "New symptoms", uncertainty: "No recent vitals" }],
+    investigations: [{ id: "inv-1", name: "12-lead ECG", category: "ecg", reason: "Chest tightness", supporting_findings: [], limitations: null, already_performed: null },
+      { id: "inv-2", name: "CBC", category: "blood", reason: "Anaemia", supporting_findings: [], limitations: null,
+        already_performed: { name: "Complete blood count", at: "2026-12-10", days_ago: 18, result: null, flag: "Low" } }],
+    referrals: [{ id: "ref-1", department_id: "DEP001", department: "Emergency", specialization: "Emergency physician", reason: "Chest pain",
+      supporting_information: [], same_department: false, available_doctors: [{ id: 9, full_name: "Dr Rao", specialization: "EM", has_hours: true }] }],
+    information_gaps: ["Duration of symptoms"], concerns: ["Possible cardiac cause"] };
+  const doctorHandler: Handler = (url) => url.endsWith("/api/auth/me") ? { body: me("DOCTOR", ["dashboard", "doctor.home", "clinical.mypatients"], "doctor.home", ["clinical.view", "orders.create"]) }
+    : url.endsWith("/ai-assist") ? { body: AI } : url.endsWith("/ai-assist/actions") ? { body: { recorded: true } }
+      : url.endsWith("/api/patients/PAT00041") ? { body: REC } : url.endsWith("/api/clinic/reference") ? { body: REF }
+        : url.includes("/api/directory/doctors") ? { body: { doctors: [{ id: 9, full_name: "Dr Rao", specialization: "EM" }] } } : { body: {} };
+
+  it("shows AI Clinical Assistance with record facts, rule-based alerts and labelled AI suggestions", async () => {
+    handler = doctorHandler;
+    renderAt("/patient-record?id=PAT00041");
+    await userEvent.click(await screen.findByRole("tab", { name: "AI Clinical Assistance" }));
+    expect(screen.getAllByText(/for professional review only and do not replace clinical judgment/).length).toBeGreaterThan(0);
+    await userEvent.click(screen.getByRole("button", { name: "Add Clinical Observations" }));
+    await userEvent.type(screen.getByLabelText(/Additional clinical observations/), "Chest tightness");
+    await userEvent.click(screen.getByRole("button", { name: "Generate AI Suggestions" }));
+    expect(await screen.findByText("Allergy: Penicillin")).toBeInTheDocument();
+    const sent = calls.find((c) => c.url.endsWith("/ai-assist"));
+    expect(JSON.parse(String(sent?.init?.body))).toEqual({ observations: "Chest tightness" });
+    for (const t of ["Patient Clinical Summary", "Suggested Next Clinical Steps", "Recommended Investigations and Tests", "Department and Specialist Recommendations", "Clinical Safety Alerts"])
+      expect(screen.getByText(t)).toBeInTheDocument();
+    expect(screen.getByText("Penicillin — rash (Severe, Active)")).toBeInTheDocument();
+    expect(screen.getByText(/possible duplicate/)).toBeInTheDocument();
+    expect(screen.getByText(/Dr Rao/)).toBeInTheDocument();
+    expect(screen.queryByText(/confidence/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Regenerate Suggestions" })).toBeInTheDocument();
+    await userEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[0]);
+    expect(screen.getByText("Dismissed")).toBeInTheDocument();
+    const act = calls.find((c) => c.url.endsWith("/ai-assist/actions"));
+    expect(JSON.parse(String(act?.init?.body))).toMatchObject({ action: "dismissed", section: "next_steps", generation_id: "g1" });
+  });
+
+  it("accepting an AI investigation opens the order form for review without placing an order", async () => {
+    handler = doctorHandler;
+    renderAt("/patient-record?id=PAT00041");
+    await userEvent.click(await screen.findByRole("tab", { name: "AI Clinical Assistance" }));
+    await userEvent.click(screen.getByRole("button", { name: "Generate AI Suggestions" }));
+    await userEvent.click((await screen.findAllByRole("button", { name: "Accept & review order" }))[0]);
+    expect(await screen.findByText(/Pre-filled from an AI suggestion/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Description")).toHaveValue("12-lead ECG");
+    expect(screen.getByLabelText("Type")).toHaveValue("investigation");
+    expect(calls.some((c) => c.url.endsWith("/orders") && c.init?.method === "POST")).toBe(false);
+    // back on the AI tab the suggestions are still there
+    await userEvent.click(screen.getByRole("tab", { name: "AI Clinical Assistance" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create Referral" }));
+    expect(await screen.findByText(/nothing is sent until you select Send referral/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Receiving department")).toHaveValue("DEP001");
+    expect(calls.some((c) => c.url.endsWith("/api/referrals") && c.init?.method === "POST")).toBe(false);
+  });
+
+  it("does not offer AI Clinical Assistance to nurses", async () => {
+    handler = (url) => url.endsWith("/api/auth/me") ? { body: me("NURSE", ["dashboard", "nurse.home", "clinical.mypatients"], "nurse.home", ["clinical.view"]) }
+      : url.endsWith("/api/patients/PAT00041") ? { body: REC } : url.endsWith("/api/clinic/reference") ? { body: REF } : { body: {} };
+    renderAt("/patient-record?id=PAT00041");
+    expect(await screen.findByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "AI Clinical Assistance" })).not.toBeInTheDocument();
+  });
 });

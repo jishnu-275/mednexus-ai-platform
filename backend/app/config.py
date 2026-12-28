@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     # Interactive API docs (/docs, /redoc, /openapi.json). Turn off on a public deployment.
     api_docs: bool = True
+    # Give each doctor account a few existing synthetic patients at startup (idempotent; demo data).
+    demo_assignments: bool = True
+    # AI Clinical Assistance (doctor-only suggestions from the central Ollama model).
+    clinical_assist_max_tokens: int = 1100
 
     # --- Query execution ------------------------------------------------------
     query_timeout_seconds: float = 8.0

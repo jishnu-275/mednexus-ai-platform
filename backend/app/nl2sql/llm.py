@@ -103,7 +103,7 @@ def status(force: bool = False) -> dict:
     return value
 
 
-def generate(prompt: str, max_tokens: int = 400) -> str:
+def generate(prompt: str, max_tokens: int = 400, force_json: bool = False) -> str:
     """One independent request to the central model. Waits for a free slot (bounded), retries while
     the model is loading on the server, and raises ``ModelUnavailable`` on downtime or timeout."""
     s = get_settings()
@@ -113,7 +113,7 @@ def generate(prompt: str, max_tokens: int = 400) -> str:
         "model": s.ollama_model, "prompt": prompt, "stream": False, "keep_alive": s.ollama_keep_alive,
         "options": {"temperature": 0, "num_predict": max_tokens, "num_ctx": 8192},
     }
-    if s.llm_structured_output:
+    if s.llm_structured_output or force_json:
         payload["format"] = "json"  # the model must return the structured plan, not free text
     sem = _semaphore()
     if not sem.acquire(timeout=max(0.0, s.ollama_queue_timeout_seconds)):

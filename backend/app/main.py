@@ -31,6 +31,12 @@ async def lifespan(_: FastAPI):
         log.info("Hospital DB: original=%s working=%s tables=%d", h.original_path, h.working_path, len(h.catalog.tables))
     else:
         log.error("Hospital DB unavailable: %s", h.error)
+    if h.available and get_settings().demo_assignments:
+        try:
+            from app.clinic.demo import ensure_demo_assignments
+            ensure_demo_assignments()
+        except Exception:  # noqa: BLE001 - demo data must never stop the server
+            log.exception("Could not create demonstration assignments")
     yield
 
 

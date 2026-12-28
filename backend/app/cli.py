@@ -2,6 +2,7 @@
 
     python -m app.cli status                  # database + model diagnostics
     python -m app.cli create-admin            # interactive; password typed, never echoed or stored in plain text
+    python -m app.cli seed-demo-assignments   # give each doctor a few existing patients (idempotent)
     python -m app.cli seed-demo-users         # one account per role with random passwords (printed once)
     python -m app.cli verify-original         # confirm the supplied database is byte-for-byte unchanged
 
@@ -122,6 +123,16 @@ def cmd_seed_demo(args) -> int:
     return 0
 
 
+def cmd_demo_assignments(args) -> int:
+    get_appdb()
+    from app.clinic.demo import ensure_demo_assignments
+    added = ensure_demo_assignments()
+    for uid, pids in added.items():
+        print(f"  doctor user {uid}: {', '.join(pids)}")
+    print(f"{sum(map(len, added.values()))} assignment(s) added." if added else "Nothing to add (already assigned).")
+    return 0
+
+
 def cmd_evaluate(args) -> int:
     """Run the NL2SQL evaluation dataset against the hospital working database and write the report."""
     from app.config import get_settings
@@ -151,13 +162,14 @@ def main(argv=None) -> int:
     ca.add_argument("--name")
     sd = sub.add_parser("seed-demo-users")
     sd.add_argument("--domain", default="demo.mednexus.local")
+    sub.add_parser("seed-demo-assignments")
     rp = sub.add_parser("reset-password")
     rp.add_argument("--email", required=True)
     ev = sub.add_parser("evaluate")
     ev.add_argument("--engine", choices=["rules", "hybrid", "llm"], default="rules")
     args = p.parse_args(argv)
     return {"status": cmd_status, "verify-original": cmd_verify, "create-admin": cmd_create_admin,
-            "seed-demo-users": cmd_seed_demo, "reset-password": cmd_reset_password,
+            "seed-demo-users": cmd_seed_demo, "seed-demo-assignments": cmd_demo_assignments, "reset-password": cmd_reset_password,
             "evaluate": cmd_evaluate}[args.cmd](args)
 
 

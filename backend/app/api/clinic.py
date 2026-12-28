@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from app.clinic import access, accounts, care, emergency, patients, portal, referrals, scheduling
+from app.clinic import access, accounts, assist, care, emergency, patients, portal, referrals, scheduling
 from app.clinic.common import ClinicError, department_name, departments, rows, session, staff_profile
 from app.security.deps import client_ip, current_user, require
 from app.security.permissions import ANALYST_SUBROLES, CREATABLE_ROLES, ROLE_LABELS
@@ -344,6 +344,19 @@ def patient_timeline(patient_id: str, request: Request, user: dict = Depends(req
     access.log_view(user, patient_id, cats, basis, client_ip(request), what="timeline")
     return {"patient_id": patient_id, "events": events, "access_basis": basis,
             "categories": access.visible_categories(cats)}
+
+
+@router.post("/patients/{patient_id}/ai-assist")
+def ai_clinical_assist(patient_id: str, request: Request, body: AnyIn | None = None,
+                       user: dict = Depends(require("orders.create"))):
+    """AI Clinical Assistance (doctors, authorised patients only). Suggestions only — nothing is created."""
+    return assist.generate(user, patient_id, _b(body).get("observations"), client_ip(request))
+
+
+@router.post("/patients/{patient_id}/ai-assist/actions")
+def ai_clinical_assist_action(patient_id: str, request: Request, body: AnyIn | None = None,
+                              user: dict = Depends(require("orders.create"))):
+    return assist.record_action(user, patient_id, _b(body), client_ip(request))
 
 
 @router.post("/patients/{patient_id}/break-glass")

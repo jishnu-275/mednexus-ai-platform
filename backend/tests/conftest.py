@@ -26,6 +26,7 @@ os.environ.update({
     "MEDNEXUS_NL_ENGINE": os.environ.get("MEDNEXUS_TEST_NL_ENGINE", "rules"),
     "MEDNEXUS_REGISTRATION_MODE": "open",
     "MEDNEXUS_LOGIN_MAX_FAILURES": "5",
+    "MEDNEXUS_DEMO_ASSIGNMENTS": "false",
 })
 
 from fastapi.testclient import TestClient  # noqa: E402

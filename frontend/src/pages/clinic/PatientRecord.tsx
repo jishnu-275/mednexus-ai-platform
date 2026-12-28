@@ -1,9 +1,10 @@
 import { ShieldAlert, UserRound } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { Alert, Badge, Button, Card, Field, PageHeader, Select, Spinner, Tabs } from "../../components/ui";
 import { useApi, useDocumentTitle } from "../../lib/hooks";
+import AIAssist, { type OrderPrefill, type ReferralPrefill } from "./AIAssist";
 import { Grid, KeyValues, SimpleTable, StatusBadge, TextArea, post, useAction, useReference, when } from "./common";
 
 type Rec = any;
@@ -100,10 +101,10 @@ function Vitals({ pid, rows, onDone }: { pid: string; rows: any[]; onDone: () =>
   );
 }
 
-function Orders({ pid, rec, onDone }: { pid: string; rec: Rec; onDone: () => void }) {
+function Orders({ pid, rec, onDone, prefill }: { pid: string; rec: Rec; onDone: () => void; prefill?: OrderPrefill | null }) {
   const { user } = useAuth();
   const isDoctor = user?.role === "DOCTOR";
-  const [f, setF] = useState<Record<string, string>>({ order_type: "medication", priority: "routine" });
+  const [f, setF] = useState<Record<string, string>>(prefill ? { priority: "routine", order_type: prefill.order_type, description: prefill.description, instructions: prefill.instructions ?? "" } : { order_type: "medication", priority: "routine" });
   const [note, setNote] = useState("");
   const [give, setGive] = useState<Record<string, string>>({ status: "Given" });
   const a = useAction();
@@ -113,6 +114,7 @@ function Orders({ pid, rec, onDone }: { pid: string; rec: Rec; onDone: () => voi
     <div className="space-y-4">
       {isDoctor && (
         <Card title="New order">
+          {prefill && <Alert tone="info" className="mb-3">Pre-filled from an AI suggestion. Review and edit it; the order is placed only when you select Place order.</Alert>}
           <Grid cols={4}>
             <Select label="Type" value={f.order_type} onChange={(e) => setF({ ...f, order_type: e.target.value })}>
               {["medication", "investigation", "procedure", "nursing", "observation"].map((t) => <option key={t}>{t}</option>)}
@@ -175,15 +177,16 @@ function Orders({ pid, rec, onDone }: { pid: string; rec: Rec; onDone: () => voi
   );
 }
 
-function Refer({ pid }: { pid: string }) {
+function Refer({ pid, prefill }: { pid: string; prefill?: ReferralPrefill | null }) {
   const ref = useReference();
-  const [f, setF] = useState<Record<string, any>>({ urgency: "routine", categories: ["history", "radiology", "labs", "notes"], access_days: 30, consent_method: "verbal", given_by: "Patient" });
+  const [f, setF] = useState<Record<string, any>>({ urgency: "routine", categories: ["history", "radiology", "labs", "notes"], access_days: 30, consent_method: "verbal", given_by: "Patient", ...(prefill ?? {}) });
   const docs = useApi<{ doctors: any[] }>(f.to_department_id ? `/api/directory/doctors?department_id=${f.to_department_id}` : null);
   const a = useAction();
   if (!ref.data) return <Spinner />;
   const toggle = (c: string) => setF({ ...f, categories: f.categories.includes(c) ? f.categories.filter((x: string) => x !== c) : [...f.categories, c] });
   return (
     <Card title="Refer patient / share record" subtitle="The receiving doctor reads the same central record — limited to the categories you share, for the time you set. Patient consent (or the legal basis) is recorded.">
+      {prefill && <Alert tone="info" className="mb-3">Pre-filled from an AI suggestion. Review the department, reason, shared records and consent; nothing is sent until you select Send referral.</Alert>}
       <Grid>
         <Select label="Receiving department" value={f.to_department_id ?? ""} onChange={(e) => setF({ ...f, to_department_id: e.target.value, to_user_id: "" })}>
           <option value="">Choose…</option>{ref.data.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -300,6 +303,11 @@ export default function PatientRecord() {
   useDocumentTitle(`Patient ${pid}`);
   const rec = useApi<Rec>(pid ? `/api/patients/${pid}` : null);
   const [tab, setTab] = useState("overview");
+  const [orderPrefill, setOrderPrefill] = useState<OrderPrefill | null>(null);
+  const [referralPrefill, setReferralPrefill] = useState<ReferralPrefill | null>(null);
+  const [formKey, setFormKey] = useState(0);
+  // Another patient: never carry AI-prefilled forms (or the AI tab) over from the previous one.
+  useEffect(() => { setOrderPrefill(null); setReferralPrefill(null); setTab((t) => (t === "ai" ? "overview" : t)); }, [pid]);
   if (!pid) return <Alert tone="info">Open a patient from <Link className="text-brand underline" to="/my-patients">My Patients</Link>.</Alert>;
   if (rec.error) return (
     <>
@@ -314,7 +322,10 @@ export default function PatientRecord() {
   const cats: string[] = r.categories;
   const tabs = [{ value: "overview", label: "Overview" }, { value: "timeline", label: "Timeline" }, { value: "notes", label: "Documentation" },
     { value: "vitals", label: "Vitals" }, { value: "orders", label: "Orders & medication" }, { value: "results", label: "Results" },
-    ...(user?.role === "DOCTOR" ? [{ value: "refer", label: "Refer / share" }] : []), { value: "team", label: "Care team & messages" }];
+    ...(user?.role === "DOCTOR" ? [{ value: "refer", label: "Refer / share" }] : []), { value: "team", label: "Care team & messages" },
+    ...(user?.role === "DOCTOR" && cats.some((c) => c !== "demographics") ? [{ value: "ai", label: "AI Clinical Assistance" }] : [])];
+  const openOrder = (pf: OrderPrefill) => { setOrderPrefill(pf); setFormKey((k) => k + 1); setTab("orders"); };
+  const openReferral = (pf: ReferralPrefill) => { setReferralPrefill(pf); setFormKey((k) => k + 1); setTab("refer"); };
   return (
     <>
       <PageHeader icon={UserRound} title={`${p.full_name}`} description={<>{p.patient_id} · born {p.date_of_birth ?? "unknown"} · {p.sex ?? ""} {p.is_temporary ? <Badge tone="warn">Temporary emergency record</Badge> : null} <Badge tone="info">Access: {r.access_basis}</Badge></>} />
@@ -339,14 +350,15 @@ export default function PatientRecord() {
         </div>
       )}
       {tab === "vitals" && <Vitals pid={pid} rows={r.vitals ?? []} onDone={rec.reload} />}
-      {tab === "orders" && <Orders pid={pid} rec={r} onDone={rec.reload} />}
+      {tab === "orders" && <Orders key={`o${formKey}`} pid={pid} rec={r} prefill={orderPrefill} onDone={() => { setOrderPrefill(null); rec.reload(); }} />}
       {tab === "results" && (
         <div className="space-y-4">
           <Card title="Laboratory">{cats.includes("labs") ? <SimpleTable rows={r.lab_results ?? []} cols={[{ label: "Test", render: (x: any) => x.test_name }, { label: "Result", render: (x: any) => `${x.result_value ?? x.result_text ?? "pending"} ${x.unit ?? ""}` }, { label: "Flag", render: (x: any) => x.flag ?? "—" }, { label: "Resulted", render: (x: any) => when(x.resulted_at) }]} empty="No laboratory results." /> : <p className="text-sm text-ink-muted">Not shared with you.</p>}</Card>
           <Card title="Radiology">{cats.includes("radiology") ? <SimpleTable rows={r.radiology ?? []} cols={[{ label: "Study", render: (x: any) => `${x.modality} ${x.body_region}` }, { label: "When", render: (x: any) => when(x.performed_at) }, { label: "Status", render: (x: any) => x.status }, { label: "Report", render: (x: any) => x.report_text ?? "—" }]} empty="No radiology studies." /> : <p className="text-sm text-ink-muted">Not shared with you.</p>}</Card>
         </div>
       )}
-      {tab === "refer" && <div className="space-y-4"><Refer pid={pid} /><Sharing grants={r.grants ?? []} onDone={rec.reload} /></div>}
+      {tab === "refer" && <div className="space-y-4"><Refer key={`r${formKey}`} pid={pid} prefill={referralPrefill} /><Sharing grants={r.grants ?? []} onDone={rec.reload} /></div>}
+      {tabs.some((t) => t.value === "ai") && <div className={tab === "ai" ? "" : "hidden"}><AIAssist key={pid} pid={pid} onOpenOrder={openOrder} onOpenReferral={openReferral} /></div>}
       {tab === "team" && <Communicate pid={pid} team={r.care_team ?? []} />}
     </>
   );
