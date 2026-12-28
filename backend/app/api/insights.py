@@ -145,26 +145,49 @@ class CustomIn(BaseModel):
     limit: int = Field(default=25, ge=1, le=200)
 
 
+NUMERIC_TYPES = {"INTEGER", "REAL", "NUMERIC", "FLOAT", "DOUBLE", "DECIMAL"}
+
+
+def _is_measure(c) -> bool:
+    """A column that can be averaged or summed: a number that is not an identifier."""
+    return (c.type or "").upper() in NUMERIC_TYPES and not c.name.endswith("_id")
+
+
+def builder_metrics(cols: list) -> list[str]:
+    """Metrics that have at least one valid measure column in this table (count always does)."""
+    out = ["count"]
+    if cols:
+        out.append("count_distinct")
+    if any(_is_measure(c) for c in cols):
+        out += ["avg", "sum"]
+    if any(_is_measure(c) or c.is_date for c in cols):
+        out += ["min", "max"]
+    return out
+
+
 def build_custom_sql(body: CustomIn, h, policy) -> tuple[str, tuple, str, str]:
     catalog = h.require()
     t = catalog.get(body.table)
     if not t or not policy.can_read_table(t.name) or not policy.can_build_on(t.name):
         raise HTTPException(403, "This table is not available in your role's chart builder.")
 
-    def col(name: str | None, *, numeric: bool = False, what: str = "column"):
+    def col(name: str | None, *, numeric: bool = False, orderable: bool = False, what: str = "column"):
         if not name:
             return None
         c = t.column(name)
         if not c or not policy.can_read_column(t.name, c.name):
             raise HTTPException(400, f"Unknown or restricted {what}: {name}")
-        if numeric and c.type not in {"INTEGER", "REAL"}:
+        if numeric and not _is_measure(c):
             raise HTTPException(400, f"{what} must be numeric.")
+        if orderable and not (_is_measure(c) or c.is_date):
+            raise HTTPException(400, f"{what} must be numeric or a date.")
         return c
 
     metric = body.metric.lower()
     if metric not in {"count", "count_distinct", "avg", "sum", "min", "max"}:
         raise HTTPException(400, "Unsupported metric.")
-    measure = col(body.measure, numeric=metric in {"avg", "sum", "min", "max"}, what="measure")
+    # MIN/MAX also work on dates (earliest / latest); AVG/SUM need a number.
+    measure = col(body.measure, numeric=metric in {"avg", "sum"}, orderable=metric in {"min", "max"}, what="measure")
     if metric != "count" and not measure:
         raise HTTPException(400, "This metric needs a measure column.")
     group = col(body.group_by, what="group-by column")
@@ -248,18 +271,18 @@ def builder_tables(user: dict = Depends(require("analytics.builder"))):
         if not (policy.can_read_table(t.name) and policy.can_build_on(t.name)):
             continue
         cols = []
-        for c in t.columns:
-            if not policy.can_read_column(t.name, c.name):
-                continue
+        readable = [c for c in t.columns if policy.can_read_column(t.name, c.name)]
+        for c in readable:
             values = c.categorical_values
             if values and policy.row_filter(t.name):
                 values = [r[0] for r in run_sql(h, f'SELECT DISTINCT "{c.name}" FROM "{t.name}" WHERE "{c.name}" '
                                                    "IS NOT NULL", policy, max_rows=100).rows]
-            cols.append({"name": c.name, "type": c.type or "TEXT", "is_date": c.is_date,
+            cols.append({"name": c.name, "type": c.type or "TEXT", "is_date": c.is_date, "is_measure": _is_measure(c),
                          "references": c.references[0] if c.references and policy.can_read_table(c.references[0])
                          else None,
                          "values": sort_values(t.name, c.name, values) if values else None})
-        out.append({"name": t.name, "columns": sorted(cols, key=lambda c: c["name"].casefold())})
+        out.append({"name": t.name, "columns": sorted(cols, key=lambda c: c["name"].casefold()),
+                    "metrics": builder_metrics(readable)})
     return {"tables": sorted(out, key=lambda x: x["name"].casefold())}
 
 
@@ -319,8 +342,8 @@ class SettingsIn(BaseModel):
 
 
 @router.get("/settings")
-def get_user_settings(user: dict = Depends(require("dashboard.view"))):
-    p = POLICIES[user["role"]]
+def get_user_settings(user: dict = Depends(require("settings.own"))):
+    p = data_policy(user).policy
     acct = users.get_user(user["id"])
     return {"settings": history.get_settings_for(user["id"]),
             "account": {**{k: acct[k] for k in ("id", "email", "full_name", "role", "created_at", "last_login_at",
@@ -335,7 +358,7 @@ def get_user_settings(user: dict = Depends(require("dashboard.view"))):
 
 
 @router.patch("/settings")
-def update_user_settings(body: SettingsIn, request: Request, user: dict = Depends(require("dashboard.view"))):
+def update_user_settings(body: SettingsIn, request: Request, user: dict = Depends(require("settings.own"))):
     changes = {k: v for k, v in body.model_dump().items() if v is not None}
     try:
         updated = history.update_settings_for(user["id"], changes)
@@ -418,7 +441,7 @@ EVENT_TEXT = {
     "UPLOAD": "File uploaded", "UPLOAD_CANCEL": "Upload cancelled", "IMPORT_PREVIEW": "Import previewed",
     "IMPORT_COMMIT": "Import committed", "ANALYTICS_CUSTOM": "Custom chart built",
     "SETTINGS_UPDATE": "Preferences updated", "SETTINGS_SYSTEM_UPDATE": "System settings changed",
-    "PATIENT_CHART_VIEW": "Patient chart opened",
+    "PATIENT_CHART_VIEW": "Patient chart opened", "HISTORY_DELETE": "Query history entry removed",
 }
 
 

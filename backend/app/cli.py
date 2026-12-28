@@ -59,8 +59,13 @@ def cmd_create_admin(args) -> int:
         if password != getpass.getpass("Confirm password: "):
             print("Passwords do not match.")
             return 1
+    if users.count_admins(active_only=False):
+        print("The Super Admin account already exists. Only one administrator is allowed; use reset-password "
+              "to recover it.")
+        return 1
     try:
-        u = users.create_user(name, email, password, "ADMIN", source="cli")
+        # Initial provisioning: the Super Admin must choose a new password at first sign-in.
+        u = users.create_user(name, email, password, "ADMIN", source="cli", must_change_password=True)
     except UserError as e:
         print(f"Error: {e}")
         return 1
@@ -101,6 +106,11 @@ def cmd_seed_demo(args) -> int:
     print("Demo accounts (passwords are random and shown only once; store them securely):\n")
     for role in ALL_ROLES:
         email = f"{role.lower()}@{domain}"
+        if role in {"ADMIN", "RECEPTIONIST"} and any(u["role"] == role for u in users.list_users()):
+            print(f"  {role:12} (one {role.lower()} account already exists — unchanged)")
+            continue
+        if role == "PATIENT":
+            continue  # patient accounts must be linked to a verified patient identity (Super Admin)
         if users.get_user_with_hash(email):
             print(f"  {role:8} {email:32} (already exists — unchanged)")
             continue
@@ -110,6 +120,25 @@ def cmd_seed_demo(args) -> int:
                      details={"email": email, "role": role, "via": "cli-demo"})
         print(f"  {role:8} {email:32} {pw}")
     return 0
+
+
+def cmd_evaluate(args) -> int:
+    """Run the NL2SQL evaluation dataset against the hospital working database and write the report."""
+    from app.config import get_settings
+    from app.db.hospital import get_hospital
+    from app.nl2sql.evaluation import evaluate, write_report
+    if args.engine != "rules":
+        get_settings().nl_engine = args.engine
+    from app.nl2sql.evaluation import REPORT
+    rep = evaluate(get_hospital(), args.engine)
+    path = write_report(rep, REPORT if args.engine == "rules" else REPORT.with_name(f"nl2sql_eval_report_{args.engine}.json"))
+    print(f"{rep['passed']}/{rep['total']} cases passed (engine={rep['engine']}); report: {path}")
+    for cat, c in rep["by_category"].items():
+        print(f"  {cat:22} {c['passed']:>3}/{c['total']}")
+    for r in rep["results"]:
+        if not r["passed"]:
+            print(f"  FAIL {r['id']} {r['question']!r}: {'; '.join(r['problems'])}")
+    return 0 if not rep["failed"] else 1
 
 
 def main(argv=None) -> int:
@@ -124,9 +153,12 @@ def main(argv=None) -> int:
     sd.add_argument("--domain", default="demo.mednexus.local")
     rp = sub.add_parser("reset-password")
     rp.add_argument("--email", required=True)
+    ev = sub.add_parser("evaluate")
+    ev.add_argument("--engine", choices=["rules", "hybrid", "llm"], default="rules")
     args = p.parse_args(argv)
     return {"status": cmd_status, "verify-original": cmd_verify, "create-admin": cmd_create_admin,
-            "seed-demo-users": cmd_seed_demo, "reset-password": cmd_reset_password}[args.cmd](args)
+            "seed-demo-users": cmd_seed_demo, "reset-password": cmd_reset_password,
+            "evaluate": cmd_evaluate}[args.cmd](args)
 
 
 if __name__ == "__main__":

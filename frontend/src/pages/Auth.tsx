@@ -45,6 +45,7 @@ export function Login() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showReset, setShowReset] = useState(false);
+  const regMode = useApi<{ mode: string }>("/api/auth/registration-info");
   if (user) return <Navigate to={location.state?.from ?? "/dashboard"} replace />;
 
   async function submit(e: FormEvent) {
@@ -64,7 +65,9 @@ export function Login() {
 
   return (
     <AuthShell title="Sign in" subtitle="Use your MEDNEXUS AI account."
-      footer={<>New to MEDNEXUS AI? <Link to="/register" className="font-medium text-brand hover:underline">Create an account</Link></>}>
+      footer={<>{regMode.data && regMode.data.mode !== "disabled" && <>New to MEDNEXUS AI? <Link to="/register" className="font-medium text-brand hover:underline">Create an account</Link>{" · "}</>}
+        Patient? <Link to="/register-patient" className="font-medium text-brand hover:underline">Register for the patient portal</Link>
+        {regMode.data?.mode === "disabled" && <span className="block mt-1">Staff accounts are created by the hospital's Super Admin.</span>}</>}>
       {location.state?.registered && <Alert tone="good" className="mb-4" title="Account created">You can sign in now.</Alert>}
       <form onSubmit={submit} className="space-y-4" noValidate>
         {error && <Alert tone="bad">{error}</Alert>}
@@ -155,6 +158,56 @@ export function Register() {
             {" "}Doctors, nurses and operations staff join through an invitation from a hospital administrator.
           </Alert>
           <Button type="submit" loading={busy} icon={UserPlus} className="w-full">Create Account</Button>
+        </form>
+      )}
+    </AuthShell>
+  );
+}
+
+
+/** Patient portal self-registration. The account stays inactive until the hospital verifies the
+ * patient's identity and links it to their one permanent patient record. */
+export function RegisterPatient() {
+  useDocumentTitle("Patient portal registration");
+  const { user } = useAuth();
+  const [f, setF] = useState({ first_name: "", last_name: "", date_of_birth: "", phone: "", email: "", password: "",
+    confirm_password: "", claimed_patient_id: "" });
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (user) return <Navigate to="/dashboard" replace />;
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
+  async function submit(ev: FormEvent) {
+    ev.preventDefault();
+    setError(null);
+    if (f.password !== f.confirm_password) return setError("Passwords do not match.");
+    setBusy(true);
+    try {
+      const r = await api.post("/api/auth/register-patient", { ...f, email: f.email.trim(), claimed_patient_id: f.claimed_patient_id || null });
+      setDone(r.message);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Registration failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <AuthShell title="Patient portal" subtitle="One account, linked to your one hospital record after identity verification."
+      footer={<>Already registered? <Link to="/login" className="font-medium text-brand hover:underline">Sign in</Link></>}>
+      {done ? <Alert tone="good" title="Registration received">{done}</Alert> : (
+        <form onSubmit={submit} className="space-y-3" noValidate>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="First name" value={f.first_name} onChange={set("first_name")} required />
+            <Field label="Last name" value={f.last_name} onChange={set("last_name")} required />
+            <Field label="Date of birth" type="date" value={f.date_of_birth} onChange={set("date_of_birth")} required />
+            <Field label="Phone" value={f.phone} onChange={set("phone")} />
+          </div>
+          <Field label="Email" type="email" value={f.email} onChange={set("email")} required />
+          <Field label="Patient ID (if you know it)" value={f.claimed_patient_id} onChange={set("claimed_patient_id")} />
+          <PasswordField label="Password" value={f.password} onChange={set("password")} autoComplete="new-password" />
+          <PasswordField label="Confirm password" value={f.confirm_password} onChange={set("confirm_password")} autoComplete="new-password" />
+          {error && <Alert tone="bad">{error}</Alert>}
+          <Button type="submit" loading={busy} className="w-full">Register</Button>
         </form>
       )}
     </AuthShell>

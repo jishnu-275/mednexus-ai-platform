@@ -70,4 +70,4 @@ def deny(request: Request, user: dict, target: str, message: str | None = None):
 
 
 def data_policy(user: dict) -> DataPolicy:
-    return DataPolicy(user["role"])
+    return DataPolicy(user["role"], user.get("analyst_subrole"))

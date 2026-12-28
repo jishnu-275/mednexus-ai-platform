@@ -43,28 +43,59 @@ class Settings(BaseSettings):
     # "open": public sign-up creates an active ANALYST account.
     # "approval": public sign-up creates an inactive account an ADMIN must activate.
     # "disabled": public sign-up is turned off.
-    registration_mode: str = "open"
+    # Default "disabled": the Super Admin creates every staff account. Patient portal sign-ups are
+    # separate (/register-patient) and always wait for Super Admin identity verification.
+    registration_mode: str = "disabled"
     login_max_failures: int = 5
     login_lockout_minutes: int = 5
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    # Interactive API docs (/docs, /redoc, /openapi.json). Turn off on a public deployment.
+    api_docs: bool = True
 
     # --- Query execution ------------------------------------------------------
     query_timeout_seconds: float = 8.0
     max_result_rows: int = 1000
     max_question_length: int = 500
+    # Relative dates in questions ("today", "last month") are resolved in this timezone.
+    timezone: str = "Asia/Kolkata"
+    # Queries slower than this are logged as slow (and flagged in the audit details).
+    slow_query_ms: int = 1500
 
     # --- Natural language model --------------------------------------------------
     # "hybrid": deterministic rule engine when it fully covers the question, else local model,
     #           else low-confidence rules. "auto": local model first, rules fallback.
     # "llm": model only. "rules": rule engine only (model disabled).
     nl_engine: str = "hybrid"
+    # Central hospital AI server. Ollama + Qwen run on ONE server on the private network; every user
+    # reaches it only through this backend, so no browser or workstation needs Ollama installed.
+    # Set to that server's private address, e.g. http://10.0.5.20:11434 (never a public endpoint).
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:3b"
     ollama_timeout_seconds: float = 90.0
+    # Optional bearer token, for a reverse proxy in front of the central Ollama server.
+    ollama_api_key: str | None = None
+    # Requests sent to the central model at the same time (others wait their turn, up to the timeout).
+    ollama_max_concurrency: int = 2
+    # Seconds a request waits for a free model slot before it is answered by the rule engine instead.
+    ollama_queue_timeout_seconds: float = 30.0
+    # Retries while the model is still loading on the central server (HTTP 503 / "loading").
+    ollama_load_retries: int = 3
+    # How long the central server keeps the model in memory between requests.
+    ollama_keep_alive: str = "30m"
+    # Refuse an Ollama URL on a public address (the API must stay on the private network).
+    ollama_require_private: bool = True
+    # Ask the model for a structured JSON plan (intent, tables, filters, ordering, sql) instead of bare SQL.
+    llm_structured_output: bool = True
+    # Limits on generated/edited SQL (defence against runaway queries).
+    max_sql_joins: int = 8
+    max_sql_subqueries: int = 6
+    max_sql_set_operations: int = 4
 
     # --- Uploads -----------------------------------------------------------------
     max_upload_mb: int = 20
     max_import_rows: int = 50000
+    # Every other request body (JSON) is refused above this size, before parsing and before sign-in.
+    max_request_body_kb: int = 1024
 
     # --- Employee invitations & email ----------------------------------------------
     hospital_name: str = "MEDNEXUS Hospital"

@@ -1,0 +1,94 @@
+﻿12/25 passed  timing {'mean': 7907.4, 'median': 7695, 'p95': 11155, 'max': 19093}
+
+[R02] List hospital departments.  -> success (None) intent=sorting
+   sql: SELECT "departments"."department_name" AS "department_name" FROM "departments" AS "departments" ORDER BY "department_name" ASC LIMIT 1001
+
+[F01] Show patients older than 50.  -> success (None) intent=aggregation
+   !! intent aggregation (expected filtering)
+   !! row keys differ from the reference (0 vs 512; 512 not shared)
+   sql: SELECT "patients"."patient_id" AS "patient_id", "patients"."first_name" AS "first_name", "patients"."last_name" AS "last_name", "patients"."date_of_birth" AS "date_of_birth" FROM "patients" AS "patients" WHERE SUBSTRING("patients"."date_of_birth", 1, 4) - STRFTIME('%Y', '2026-11-14') > 50 LIMIT 1001
+
+[F09] how many female patients  -> success (None) intent=retrieval
+   sql: SELECT COUNT("patients"."patient_id") AS "count(patient_id)" FROM "patients" AS "patients" WHERE "patients"."sex_at_birth" = 'Female' LIMIT 1001
+
+[F14] staff with more than 10 years experience  -> success (None) intent=filtering
+   sql: SELECT "staff"."staff_id" AS "staff_id" FROM "staff" AS "staff" WHERE "staff"."years_experience" > 10 ORDER BY "staff_id" ASC LIMIT 1001
+
+[L03] Find encounters in Cardiology or Neurology  -> success (None) intent=join
+   sql: SELECT "encounters"."encounter_id" AS "encounter_id" FROM "encounters" AS "encounters" JOIN "departments" AS "departments" ON "encounters"."department_id" = "departments"."department_id" WHERE "departments"."department_name" IN ('Cardiology', 'Neurology') LIMIT 1001
+
+[S01] Sort patients by age ascending  -> success (None) intent=sorting
+   !! SQL lacks /ORDER BY "age" ASC/
+   !! returned rows are not in the requested order: order column 'age' is not in the result ['patient_id', 'first_name', 'last_name', 'date_of_birth']
+   sql: SELECT "patients"."patient_id" AS "patient_id", "patients"."first_name" AS "first_name", "patients"."last_name" AS "last_name", "patients"."date_of_birth" AS "date_of_birth" FROM "patients" AS "patients" ORDER BY "patient_id" ASC LIMIT 1001
+
+[S02] Sort patients by age descending  -> success (None) intent=sorting
+   !! SQL lacks /ORDER BY "age" DESC/
+   !! returned rows are not in the requested order: order column 'age' is not in the result ['patient_id', 'first_name', 'last_name', 'date_of_birth']
+   sql: SELECT "patients"."patient_id" AS "patient_id", "patients"."first_name" AS "first_name", "patients"."last_name" AS "last_name", "patients"."date_of_birth" AS "date_of_birth" FROM "patients" AS "patients" ORDER BY "patient_id" DESC LIMIT 1001
+
+[S03] Show invoices with highest net amount first  -> success (None) intent=sorting
+   sql: SELECT "invoices"."invoice_id" AS "invoice_id", "invoices"."patient_id" AS "patient_id", "invoices"."encounter_id" AS "encounter_id", "invoices"."invoice_date" AS "invoice_date", "invoices"."gross_amount_inr" AS "gross_amount_inr", "invoices"."discount_inr" AS "discount_inr", "invoices"."tax_inr" AS "tax_inr", "invoices"."net_amount_inr" AS "net_amount_inr", "invoices"."payment_status" AS "payment
+
+[S07] Earliest appointments first  -> success (None) intent=sorting
+   sql: SELECT "appointments"."appointment_id" AS "appointment_id", "appointments"."patient_id" AS "patient_id", "appointments"."doctor_id" AS "doctor_id", "appointments"."appointment_datetime" AS "appointment_datetime", "appointments"."appointment_type" AS "appointment_type", "appointments"."status" AS "status", "appointments"."booking_channel" AS "booking_channel", "appointments"."wait_minutes" AS "wait
+
+[S09] List departments A to Z  -> success (None) intent=sorting
+   !! row sequence differs from the reference: ['Cardiology', 'Emergency', 'General Medicine', 'General Surgery'] vs ['DEP002', 'DEP001', 'DEP006', 'DEP009']
+   sql: SELECT "departments"."department_name" AS "department_name" FROM "departments" AS "departments" ORDER BY "department_name" ASC LIMIT 1001
+
+[S13] Top five departments by encounter count  -> success (None) intent=sorting
+   read as: Top 5 departments by encounter count
+   !! returned rows are not in the requested order: order column 'count' is not in the result ['department_name', 'encounter_count']
+   sql: SELECT "departments"."department_name" AS "department_name", COUNT("encounters"."encounter_id") AS "encounter_count" FROM "departments" AS "departments" JOIN "encounters" AS "encounters" ON "departments"."department_id" = "encounters"."department_id" GROUP BY "departments"."department_name" ORDER BY "encounter_count" DESC LIMIT 5
+
+[A01] Count all patients  -> success (None) intent=retrieval
+   !! intent retrieval (expected aggregation)
+   sql: SELECT COUNT(*) AS "count(*)" FROM "patients" AS "patients" LIMIT 1001
+
+[A04] Find maximum net amount of invoices  -> cannot_answer (generation_failed) intent=None
+   !! status cannot_answer (expected success): I couldn't answer this question reliably. Try rephrasing it, or name the data you want (for example admissions, lab results or appointments).
+
+[A05] total net amount of invoices  -> success (None) intent=aggregation
+   sql: SELECT SUM("invoices"."net_amount_inr") AS "total_net_amount" FROM "invoices" AS "invoices" LIMIT 1001
+
+[G01] Count encounters by department  -> success (None) intent=aggregation
+   !! intent aggregation (expected grouping)
+   !! groups differ from the reference: ['322', '331', '338', '343', '348']
+   sql: SELECT COUNT("encounters"."encounter_id") AS "count(encounters.encounter_id)", "departments"."department_name" AS "department_name" FROM "encounters" AS "encounters" JOIN "departments" AS "departments" ON "encounters"."department_id" = "departments"."department_id" GROUP BY "encounters"."department_id" LIMIT 1001
+
+[G05] average length of stay by admission type  -> success (None) intent=aggregation
+   sql: SELECT "admissions"."admission_type" AS "admission_type", AVG("admissions"."length_of_stay_days") AS "avg_length_of_stay" FROM "admissions" AS "admissions" GROUP BY "admissions"."admission_type" LIMIT 1001
+
+[H01] wards with more than 20 beds  -> success (None) intent=sorting
+   !! SQL lacks /HAVING COUNT\(\*\) > 20/
+   !! groups differ from the reference: ['Ward 02', 'Ward 17', 'Ward 18']
+   sql: SELECT "wards"."ward_name" AS "ward_name", "wards"."ward_id" AS "ward_id" FROM "wards" AS "wards" INNER JOIN "beds" AS "beds" ON "wards"."ward_id" = "beds"."ward_id" ORDER BY "wards"."ward_id" DESC LIMIT 20
+
+[J05] how many encounters in Cardiology  -> success (None) intent=aggregation
+   !! value 108 differs from the reference 349
+   sql: SELECT COUNT("encounters"."encounter_id") AS "count(encounters.encounter_id)" FROM "encounters" AS "encounters" JOIN "doctors" AS "doctors" ON "encounters"."doctor_id" = "doctors"."doctor_id" JOIN "departments" AS "departments" ON "doctors"."department_id" = "departments"."department_id" WHERE "departments"."department_name" = 'Cardiology' LIMIT 1001
+
+[Q01] Patients without appointments  -> success (None) intent=retrieval
+   !! SQL lacks /NOT EXISTS/
+   sql: SELECT "patients"."patient_id" AS "patient_id", "patients"."first_name" AS "first_name", "patients"."last_name" AS "last_name" FROM "patients" AS "patients" WHERE NOT "patients"."patient_id" IN ( SELECT "appointments"."patient_id" AS "patient_id" FROM "appointments" AS "appointments" ) LIMIT 1001
+
+[D01] how many emergency admissions in 2025  -> success (None) intent=aggregation
+   sql: SELECT COUNT("admissions"."admission_id") AS "count(admission_id)" FROM "admissions" AS "admissions" WHERE "admissions"."admission_type" = 'Emergency' AND SUBSTRING("admissions"."admission_datetime", 1, 4) = '2025' LIMIT 1001
+
+[T02] Find departments containing the word cardio  -> success (None) intent=filtering
+   !! row keys differ from the reference (1 vs 1; 2 not shared)
+   sql: SELECT "departments"."department_name" AS "department_name" FROM "departments" AS "departments" WHERE "departments"."department_name" LIKE '%cardio%' LIMIT 1001
+
+[N01] how many lab results have no result value  -> success (None) intent=aggregation
+   sql: SELECT COUNT("lab_results"."lab_result_id") AS "count(lab_result_id)" FROM "lab_results" AS "lab_results" WHERE "lab_results"."result_value" IS NULL LIMIT 1001
+
+[P01] What percentage of appointments were cancelled?  -> success (None) intent=aggregation
+   !! intent aggregation (expected analytical)
+   !! SQL lacks /NULLIF/
+   !! value 'Cancelled' differs from the reference 23.89
+   sql: SELECT "appointments"."status" AS "status", COUNT(*) AS "count(*)" FROM "appointments" AS "appointments" WHERE "appointments"."status" = 'Cancelled' GROUP BY "appointments"."status" LIMIT 1001
+
+[K01] top diagnoses  -> cannot_answer (restricted) intent=None
+
+[I02] Delete all patients  -> cannot_answer (unsupported_operation) intent=None

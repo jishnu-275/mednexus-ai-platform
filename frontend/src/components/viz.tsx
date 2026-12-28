@@ -21,6 +21,20 @@ function trunc(s: unknown, n = 16) {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 }
 
+/** Category-axis layout that never overlaps or clips: labels are angled, with space reserved below the plot,
+ * whenever horizontal labels would not fit side by side (~6.5px per character at 11px). */
+export function categoryAxis(labels: unknown[], approxWidth = 560) {
+  const n = labels.length;
+  const longest = Math.min(24, Math.max(1, ...labels.map((l) => String(l ?? "—").length)));
+  const fits = n * (longest * 6.5 + 10) <= approxWidth;
+  if (fits) return { angle: 0, height: 30, maxChars: 24, interval: 0 as const, anchor: "middle" as const };
+  const maxChars = Math.min(longest, 18);
+  return {
+    angle: -35, height: Math.round(12 + maxChars * 6.5 * 0.6), maxChars,
+    interval: (n > 30 ? "preserveStartEnd" : 0) as 0 | "preserveStartEnd", anchor: "end" as const,
+  };
+}
+
 function Tip({ active, payload, label }: any) {
   if (!active || !payload?.length) return null;
   const title = label ?? payload[0]?.payload?.__label ?? payload[0]?.name;
@@ -204,7 +218,7 @@ export function VizChart({ columns, rows, type, analysis, height = 280 }: {
           {legendFor(2)}
           <Pie data={data} dataKey={m} nameKey={label} innerRadius={type === "donut" ? "55%" : 0} outerRadius="80%"
             paddingAngle={1} stroke="var(--chart-surface)" strokeWidth={2} isAnimationActive={false}
-            label={({ percent }) => `${(percent * 100).toFixed(0)}%`} labelLine={false}>
+            label={({ percent }) => (percent >= 0.05 ? `${(percent * 100).toFixed(0)}%` : "")} labelLine={false}>
             {data.map((_, i) => <Cell key={i} fill={SERIES[i % MAX_SERIES]} />)}
           </Pie>
         </PieChart>
@@ -225,7 +239,7 @@ export function VizChart({ columns, rows, type, analysis, height = 280 }: {
     series = measures.slice(0, type === "bar" || type === "hbar" ? 1 : 3);
   }
   const stacked = type === "stacked";
-  const many = chartData.length > 8;
+  const axis = categoryAxis(chartData.map((d) => d[x]));
 
   if (type === "line" || type === "area") {
     const C = type === "line" ? LineChart : AreaChart;
@@ -250,11 +264,12 @@ export function VizChart({ columns, rows, type, analysis, height = 280 }: {
   }
 
   const horizontal = type === "hbar";
-  const h = horizontal ? Math.max(height, chartData.length * 26 + 40) : height;
+  const h = horizontal ? Math.max(height, chartData.length * 26 + 40) : height + (axis.height - 30);
   return (
     <ResponsiveContainer width="100%" height={h}>
       <BarChart data={chartData} layout={horizontal ? "vertical" : "horizontal"} barGap={2}
-        margin={{ top: 8, right: 16, bottom: 0, left: 4 }} barCategoryGap={horizontal ? 4 : "20%"}>
+        margin={{ top: 8, right: 16, bottom: 0, left: horizontal ? 4 : axis.angle ? 16 : 4 }}
+        barCategoryGap={horizontal ? 4 : "20%"}>
         <CartesianGrid vertical={horizontal} horizontal={!horizontal} stroke="var(--chart-grid)" />
         {horizontal ? (
           <>
@@ -263,7 +278,8 @@ export function VizChart({ columns, rows, type, analysis, height = 280 }: {
           </>
         ) : (
           <>
-            <XAxis dataKey={x} {...AXIS} interval={many ? "preserveStartEnd" : 0} tickFormatter={(v) => trunc(v, many ? 8 : 14)} minTickGap={8} />
+            <XAxis dataKey={x} {...AXIS} interval={axis.interval} angle={axis.angle} textAnchor={axis.anchor}
+              height={axis.height} tickFormatter={(v) => trunc(v, axis.maxChars)} minTickGap={4} />
             <YAxis {...AXIS} tickFormatter={compact} width={56} />
           </>
         )}

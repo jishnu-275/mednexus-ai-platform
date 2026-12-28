@@ -13,10 +13,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import admin_users, auth, explorer, insights, invitations, query, uploads, workspace
+from app.api import admin_users, auth, clinic, explorer, insights, invitations, query, uploads, workspace
+from app.clinic.common import ClinicError
 from app.config import PROJECT_DIR, get_settings
 from app.db.appdb import get_appdb
 from app.db.hospital import get_hospital
+from app.security.bodylimit import BodyLimitMiddleware
 
 log = logging.getLogger("mednexus")
 
@@ -32,13 +34,21 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="MEDNEXUS AI API", version="1.0.0", lifespan=lifespan,
+settings = get_settings()
+_docs = {} if settings.api_docs else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+app = FastAPI(title="MEDNEXUS AI API", version="1.0.0", lifespan=lifespan, **_docs,
               description="Healthcare analytics and natural-language querying over the supplied hospital database.")
 
-settings = get_settings()
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=True,
                    allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Content-Type", "X-CSRF-Token"],
                    expose_headers=["Content-Disposition", "X-Row-Count", "X-Truncated"])
+
+# Strict policy for the single-page app: scripts and connections only from this origin. Styles
+# need 'unsafe-inline' because the chart library sets inline style attributes.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; "
+       "frame-ancestors 'none'")
+DOCS_PATHS = {"/docs", "/redoc", "/docs/oauth2-redirect"}
 
 
 @app.middleware("http")
@@ -54,9 +64,19 @@ async def security_middleware(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), microphone=(self)")  # mic: voice input
+    if request.url.path not in DOCS_PATHS:  # the interactive API docs load their assets from a CDN
+        response.headers.setdefault("Content-Security-Policy", CSP)
+    if settings.cookie_secure:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     if request.url.path.startswith("/api/"):
         response.headers.setdefault("Cache-Control", "no-store")
     return response
+
+
+# Added last so it is the outermost layer: an oversized body is refused before anything reads it.
+app.add_middleware(BodyLimitMiddleware, default_limit=settings.max_request_body_kb * 1024,
+                   path_limits={("POST", "/api/admin/uploads"): (settings.max_upload_mb + 1) * 1024 * 1024})
 
 
 @app.exception_handler(HTTPException)
@@ -65,6 +85,11 @@ async def http_error(_: Request, exc: HTTPException):
     if isinstance(detail, dict):
         return JSONResponse({"detail": detail.get("message"), "field": detail.get("field")}, status_code=exc.status_code)
     return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
+
+
+@app.exception_handler(ClinicError)
+async def clinic_error(_: Request, exc: ClinicError):
+    return JSONResponse({"detail": str(exc), "field": exc.field}, status_code=exc.status)
 
 
 @app.exception_handler(RequestValidationError)
@@ -82,7 +107,7 @@ async def unhandled(_: Request, exc: Exception):
 
 
 for r in (auth.router, admin_users.router, invitations.admin_router, invitations.public_router, query.router,
-          explorer.router, insights.router, uploads.router, workspace.router):
+          explorer.router, insights.router, uploads.router, workspace.router, clinic.router):
     app.include_router(r)
 
 

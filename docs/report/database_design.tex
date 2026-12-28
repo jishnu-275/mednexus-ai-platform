@@ -1,0 +1,17 @@
+\subsection{Database Design}
+
+MEDNEXUS AI uses the supplied hospital SQLite database as the source of healthcare and operational information. It holds 57 tables and 91,913 records, and the system is designed to retrieve information from it rather than treating the language model as a source of factual records. Schema information is used by the natural-language query module to identify relevant tables, columns, and relationships when generating SQL statements.
+
+Application-related information is kept in a separate application database. This separation allows the platform to manage accounts, role assignments, invitations, query history, and audit events without mixing administration data with clinical records. It also supports clearer access-control boundaries: the hospital file is opened read-only and verified by checksum.
+
+The database interaction process begins when an authenticated user submits a request. The query-processing module uses the role-filtered schema to generate an SQL statement, and the validation component checks and rewrites the statement before execution. The database returns the matching records, which are then formatted for display. The system does not rely on the language model to invent patient or hospital records; the database remains the source of retrieved information.
+
+\textbf{Hospital data source.} The supplied SQLite database stores the hospital's healthcare and operational records. Queries run on a read-only working copy that provides the structure required for query generation.
+
+\textbf{Application data.} Application-specific records include accounts, sessions, invitations, query history, and a hash-chained audit log. These records support administration and traceability.
+
+\textbf{Schema mapping.} The schema-mapping process links terms in natural-language questions to the tables and columns that the user's role may see. This helps the generator construct SQL that matches the actual database structure.
+
+\textbf{Query validation.} Generated SQL is checked before it reaches the database. Validation parses the query, hides restricted columns, rewrites row-level limits, and ensures the operation is permitted for the user's role.
+
+\textbf{Data import.} CSV, Excel, and database files go through schema inspection, column mapping, validation, and preview before the import is committed. This controlled, backed-up process helps reduce errors and maintain consistency.

@@ -9,7 +9,8 @@ import { sortValues } from "../lib/options";
 interface Event { id: number; ts: string; actor_email: string | null; actor_role: string | null; action: string; target: string | null;
   outcome: string; ip: string | null; details: Record<string, unknown>; description: string }
 const PAGE = 50;
-const tone = (o: string) => (o === "success" ? "good" : ["failed", "denied", "rejected", "locked"].includes(o) ? "bad" : "neutral");
+const tone = (o: string) => (o === "success" ? "good" : ["failed", "denied", "rejected", "locked", "blocked"].includes(o) ? "bad"
+  : ["not_answered", "clarification"].includes(o) ? "warn" : "neutral");
 
 function DetailValue({ v }: { v: unknown }) {
   if (v === null || v === undefined || v === "") return <span className="text-ink-muted">—</span>;

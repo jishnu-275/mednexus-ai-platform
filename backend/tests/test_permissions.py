@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.security.permissions import ALL_ROLES, PAGES, POLICIES, DataPolicy
+from app.security.permissions import ALL_ROLES, INTERNAL_ROLES, PAGES, POLICIES, DataPolicy
 from tests.conftest import PASSWORD, login_client
 
 ADMIN_ONLY = [("GET", "/api/admin/users"), ("GET", "/api/admin/uploads"), ("GET", "/api/system/status"),
@@ -26,8 +26,13 @@ def test_admin_endpoints_allowed_for_admin(client_for, method, path):
 @pytest.mark.parametrize("role", ALL_ROLES)
 def test_shared_endpoints_available_to_every_role(client_for, role):
     c = client_for(role)
-    for path in ["/api/dashboard", "/api/history", "/api/settings", "/api/query/examples", "/api/workspace/nav"]:
+    for path in ["/api/settings", "/api/workspace/nav", "/api/notifications"]:
         assert c.get(path).status_code == 200, (role, path)
+    # Analytics and Query Studio over the whole hospital dataset are for the internal staff roles only;
+    # the shared reception account and patients must never reach them.
+    internal = role in INTERNAL_ROLES
+    for path in ["/api/dashboard", "/api/history", "/api/query/examples"]:
+        assert c.get(path).status_code == (200 if internal else 403), (role, path)
 
 
 @pytest.mark.parametrize("role", ALL_ROLES)
@@ -40,7 +45,7 @@ def test_me_reports_server_side_pages(client_for, role):
 # ----------------------------------------------------------------------------- workspaces
 def test_each_role_has_a_distinct_workspace():
     navs = {r: tuple(PAGES[r]) for r in ALL_ROLES}
-    assert len(set(navs.values())) == 5
+    assert len(set(navs.values())) == len(ALL_ROLES)
     assert "admin.users" in PAGES["ADMIN"] and all("admin.users" not in PAGES[r] for r in NON_ADMIN)
     assert "clinical.patients" in PAGES["DOCTOR"] and "care.vitals" in PAGES["NURSE"]
     assert "ops.billing" in PAGES["STAFF"] and "analytics.financial" in PAGES["ANALYST"]
@@ -119,7 +124,16 @@ def test_restricted_columns_never_exposed_in_explorer(client_for):
     assert c.get("/api/explorer/tables/patients/rows?sort=first_name").status_code == 400
     assert c.get("/api/explorer/tables/patients/rows?filter_column=last_name&filter_value=x").status_code == 400
     assert c.get("/api/explorer/tables/patients/rows?search=Patel").json()["total"] == 0
-    assert client_for("DOCTOR").get("/api/explorer/tables/patients/rows?search=Patel").json()["total"] > 0
+    # Doctors see identified rows only for patients in their care.
+    from tests.conftest import assign_patient, direct
+    from app.db.hospital import get_hospital
+    doc = client_for("DOCTOR")
+    patel = direct(get_hospital(), "SELECT patient_id FROM patients WHERE last_name = 'Patel' ORDER BY patient_id LIMIT 1")[0][0]
+    before = doc.get("/api/explorer/tables/patients/rows?search=Patel").json()
+    assert all(r[0] != patel for r in before["rows"]) and before["patient_scoped"]
+    assign_patient(doc, patel)
+    after = doc.get("/api/explorer/tables/patients/rows?search=Patel").json()
+    assert any(r[0] == patel for r in after["rows"])
     notes = c.get("/api/explorer/tables/clinical_notes/rows?page_size=1").json()
     assert "note_text" not in notes["columns"]
     dictionary = c.get("/api/explorer/tables/schema_dictionary/rows?page_size=1").json()
@@ -136,14 +150,21 @@ def test_limited_columns(client_for):
 
 
 def test_nurse_note_row_filter_everywhere(client_for, hosp):
-    from tests.conftest import direct
+    """The nursing note-type filter and the "patients in my care" scope apply together."""
+    from tests.conftest import assign_patient, direct
     c = client_for("NURSE")
+    pids = [r[0] for r in direct(hosp, "SELECT patient_id FROM clinical_notes GROUP BY patient_id "
+                                       "ORDER BY COUNT(DISTINCT note_type) DESC, patient_id LIMIT 3")]
+    for pid in pids:
+        assign_patient(c, pid)
     detail = c.get("/api/explorer/tables/clinical_notes").json()
     nt = next(col for col in detail["columns"] if col["name"] == "note_type")
-    assert set(nt["values"]) == {"Initial assessment", "Progress note", "Discharge summary"}
-    expected = direct(hosp, "SELECT COUNT(*) FROM clinical_notes WHERE note_type IN "
-                            "('Initial assessment','Progress note','Discharge summary')")[0][0]
-    assert detail["row_count"] == expected
+    assert nt["values"] and set(nt["values"]) <= {"Initial assessment", "Progress note", "Discharge summary"}
+    mine = direct(hosp, "SELECT COUNT(*) FROM clinical_notes WHERE note_type IN "
+                        "('Initial assessment','Progress note','Discharge summary') AND patient_id IN (?,?,?)", tuple(pids))[0][0]
+    assert detail["row_count"] == mine and detail["patient_scoped"]
+    rows = c.get("/api/explorer/tables/clinical_notes/rows?page_size=100").json()
+    assert rows["total"] == mine
     assert c.get("/api/explorer/tables/clinical_notes/rows?filter_column=note_type&filter_value=Consultation")\
         .json()["total"] == 0
     q = c.mutate("POST", "/api/query/ask", json={"question": "clinical notes by note type"}).json()
@@ -193,24 +214,39 @@ def test_query_history_is_private(client_for):
 
 
 def test_patient_chart_role_scoped(client_for):
+    from tests.conftest import assign_patient
+    # Charts open only for patients in the clinician's care.
+    assert client_for("DOCTOR").get("/api/patients/PAT00002/chart").status_code == 403
+    assert client_for("NURSE").get("/api/patients/PAT00002/chart").status_code == 403
+    assign_patient(client_for("DOCTOR"), "PAT00001")
+    assign_patient(client_for("NURSE"), "PAT00001")
     doc = client_for("DOCTOR").get("/api/patients/PAT00001/chart").json()
     titles = {s["title"]: s["status"] for s in doc["sections"]}
     assert titles["Imaging"] in {"ok", "empty"} and "first_name" in doc["patient"]
     nurse = client_for("NURSE").get("/api/patients/PAT00001/chart").json()
     ntitles = {s["title"]: s["status"] for s in nurse["sections"]}
     assert ntitles["Imaging"] == "restricted" and "city" not in nurse["patient"]
-    for role in ["STAFF", "ANALYST"]:
+    for role in ["STAFF", "ANALYST", "ADMIN", "RECEPTIONIST", "PATIENT"]:
         assert client_for(role).get("/api/patients/PAT00001/chart").status_code == 403
+    found = client_for("DOCTOR").get("/api/patients/search?q=PAT0000").json()["rows"]
+    assert [r[0] for r in found] == ["PAT00001"]  # search lists only the doctor's own patients
     assert client_for("DOCTOR").get("/api/patients/PAT99999/chart").status_code == 404
     assert client_for("DOCTOR").get("/api/patients/../etc/chart").status_code in {400, 404}
 
 
 def test_inpatient_census(client_for, hosp):
-    from tests.conftest import direct
-    r = client_for("NURSE").get("/api/patients/inpatients").json()
-    expected = direct(hosp, "SELECT COUNT(*) FROM admissions WHERE admission_datetime <= datetime('now') "
-                            "AND discharge_datetime > datetime('now')")[0][0]
-    assert len(r["rows"]) == expected
+    from tests.conftest import assign_patient, direct
+    current = [r[0] for r in direct(hosp, "SELECT patient_id FROM admissions WHERE admission_datetime <= datetime('now') "
+                                          "AND discharge_datetime > datetime('now') ORDER BY patient_id")]
+    nurse = client_for("NURSE")
+    r = nurse.get("/api/patients/inpatients").json()
+    assert "scope" in r
+    visible = {row[1] for row in r["rows"]}
+    assert visible <= set(current)  # never patients outside the census
+    outside = [p for p in current if p not in visible]
+    if outside:  # (the supplied data may have nobody admitted "now")
+        assign_patient(nurse, outside[0])
+        assert outside[0] in {row[1] for row in nurse.get("/api/patients/inpatients").json()["rows"]}
     assert client_for("STAFF").get("/api/patients/inpatients").status_code == 403
 
 
@@ -263,16 +299,20 @@ def test_user_list_offers_no_role_choices(client_for):
 
 
 def test_admin_accounts_are_protected(client_for):
+    """Exactly one Super Admin exists (requirement #10): a second administrator cannot be provisioned,
+    even through the CLI path, and the one Super Admin is protected from role/status/password changes."""
     from app.services import users
-    other = users.create_user("Second Admin", "second.admin@example.org", PASSWORD, "ADMIN", source="cli")
+    from app.services.users import UserError
     admin = client_for("ADMIN")
-    assert admin.mutate("PATCH", f"/api/admin/users/{other['id']}", json={"role": "DOCTOR"}).status_code == 403
-    assert admin.mutate("PATCH", f"/api/admin/users/{other['id']}", json={"is_active": False}).status_code == 403
-    assert admin.mutate("POST", f"/api/admin/users/{other['id']}/reset-password").status_code == 403
+    with pytest.raises(UserError) as e:
+        users.create_user("Second Admin", "second.admin@example.org", PASSWORD, "ADMIN", source="cli")
+    assert e.value.status == 409
     assert admin.mutate("PATCH", f"/api/admin/users/{admin.user['id']}", json={"role": "ANALYST"}).status_code == 403
+    assert admin.mutate("PATCH", f"/api/admin/users/{admin.user['id']}", json={"is_active": False}).status_code in {403, 409}
+    assert admin.mutate("POST", f"/api/admin/users/{admin.user['id']}/reset-password").status_code == 403
     listed = {u["id"]: u for u in admin.get("/api/admin/users").json()["users"]}
-    assert listed[other["id"]]["protected"] is True
-    login_client("second.admin@example.org")  # CLI-provisioned admin can sign in
+    assert listed[admin.user["id"]]["protected"] is True
+    assert sum(1 for u in listed.values() if u["role"] == "ADMIN") == 1
 
 
 def test_admin_api_cannot_create_accounts_directly(client_for):

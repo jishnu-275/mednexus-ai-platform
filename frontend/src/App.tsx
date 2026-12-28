@@ -5,7 +5,7 @@ import { AppLayout, Protected } from "./components/Layout";
 import { EmptyState, Spinner } from "./components/ui";
 import { PAGE_DEFS } from "./lib/pages";
 import Landing from "./pages/Landing";
-import { Login, Register } from "./pages/Auth";
+import { Login, Register, RegisterPatient } from "./pages/Auth";
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const QueryStudio = lazy(() => import("./pages/QueryStudio"));
@@ -23,6 +23,19 @@ const AcceptInvite = lazy(() => import("./pages/AcceptInvite"));
 const WorkspacePage = lazy(() => import("./pages/Workspace"));
 const PatientRecords = lazy(() => import("./pages/Workspace").then((m) => ({ default: m.PatientRecordsPage })));
 const Inpatients = lazy(() => import("./pages/Workspace").then((m) => ({ default: m.InpatientsPage })));
+const AdminAccounts = lazy(() => import("./pages/clinic/AdminAccounts"));
+const Notifications = lazy(() => import("./pages/clinic/Notifications"));
+const DoctorHome = lazy(() => import("./pages/clinic/DoctorHome"));
+const NurseHome = lazy(() => import("./pages/clinic/NurseHome"));
+const MyPatients = lazy(() => import("./pages/clinic/MyPatients"));
+const PatientRecord = lazy(() => import("./pages/clinic/PatientRecord"));
+const Emergency = lazy(() => import("./pages/clinic/Emergency"));
+const Referrals = lazy(() => import("./pages/clinic/Referrals"));
+const Schedule = lazy(() => import("./pages/clinic/Schedule"));
+const ReceptionHome = lazy(() => import("./pages/clinic/Reception"));
+const Appointments = lazy(() => import("./pages/clinic/Appointments"));
+const Directory = lazy(() => import("./pages/clinic/Directory"));
+const Portal = lazy(() => import("./pages/clinic/Portal"));
 
 function NotFound() {
   return (
@@ -49,6 +62,18 @@ const PAGE_COMPONENTS: Record<string, () => ReactElement> = {
   "analytics.builder": () => <BuilderPage />,
   "clinical.patients": () => <PatientRecords />,
   "care.inpatients": () => <Inpatients />,
+  "admin.accounts": () => <AdminAccounts />,
+  notifications: () => <Notifications />,
+  "doctor.home": () => <DoctorHome />,
+  "nurse.home": () => <NurseHome />,
+  "clinical.mypatients": () => <MyPatients />,
+  "clinical.emergency": () => <Emergency />,
+  "clinical.referrals": () => <Referrals />,
+  "doctor.schedule": () => <Schedule />,
+  "reception.home": () => <ReceptionHome />,
+  "reception.appointments": () => <Appointments />,
+  "reception.directory": () => <Directory />,
+  "portal.home": () => <Portal />,
 };
 const ANALYTICS_PAGES = ["analytics.all", "analytics.clinical", "analytics.care", "analytics.operations", "analytics.financial"];
 
@@ -66,11 +91,14 @@ export function AppRoutes() {
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/invite" element={<AcceptInvite />} />
+        <Route path="/register-patient" element={<RegisterPatient />} />
         <Route element={<Protected><AppLayout /></Protected>}>
           {Object.entries(PAGE_DEFS).map(([page, def]) => (
             // Settings must stay reachable during a forced password change; Protected handles that.
             <Route key={page} path={def.path} element={<Protected page={page}>{render(page)}</Protected>} />
           ))}
+          {/* The central patient record: opened from My Patients, notifications, emergency and referrals. */}
+          <Route path="/patient-record" element={<Protected page="clinical.mypatients"><PatientRecord /></Protected>} />
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>

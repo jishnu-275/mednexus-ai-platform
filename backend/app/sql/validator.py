@@ -27,6 +27,7 @@ from sqlglot.errors import ParseError, SqlglotError
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
 
+from app.config import get_settings
 from app.db.hospital import SchemaCatalog
 from app.security.permissions import DataPolicy
 
@@ -68,6 +69,8 @@ class ValidatedSQL:
     tables: list[str]
     limit_added: bool
     notes: list[str] = field(default_factory=list)
+    # True when the query returns individual records and was limited to the user's own patients.
+    patient_scoped: bool = False
 
 
 def _schema_for(catalog: SchemaCatalog, policy: DataPolicy | None) -> dict:
@@ -107,6 +110,11 @@ def validate_sql(sql: str, catalog: SchemaCatalog, policy: DataPolicy, max_rows:
         raise SQLValidationError("Exactly one SQL statement is allowed.", "multiple_statements")
     tree = statements[0]
     if not isinstance(tree, QUERY_ROOTS):
+        if isinstance(tree, (exp.Alias, exp.Column, exp.Identifier, exp.Literal, exp.Func, exp.Binary, exp.Paren)):
+            # A bare expression rather than a statement: almost always a misspelt keyword
+            # (e.g. "SELEC * FRM beds" parses as an alias), not an attempt to write data.
+            raise SQLValidationError("This is not valid SQL. Check the spelling of keywords such as "
+                                     "SELECT and FROM.", "not_select")
         raise SQLValidationError("Only read-only SELECT queries are allowed.", "not_select")
     for node in tree.walk():
         if isinstance(node, FORBIDDEN_NODES):
@@ -139,6 +147,21 @@ def validate_sql(sql: str, catalog: SchemaCatalog, policy: DataPolicy, max_rows:
     with_ = tree.args.get("with")
     if with_ is not None and with_.args.get("recursive"):
         raise SQLValidationError("Recursive queries are not supported.", "forbidden")
+
+    # Complexity limits: a query this large is almost certainly a mistake or an attempt to exhaust the server.
+    limits = get_settings()
+    n_joins = sum(1 for _ in tree.find_all(exp.Join))
+    n_sub = sum(1 for _ in tree.find_all(exp.Select)) - 1
+    n_set = sum(1 for _ in tree.find_all(exp.Union, exp.Intersect, exp.Except))
+    if n_joins > limits.max_sql_joins:
+        raise SQLValidationError(f"The query joins {n_joins + 1} tables; at most {limits.max_sql_joins + 1} are allowed.",
+                                 "too_complex")
+    if n_sub - n_set > limits.max_sql_subqueries:
+        raise SQLValidationError(f"The query nests {n_sub} subqueries; at most {limits.max_sql_subqueries} are allowed.",
+                                 "too_complex")
+    if n_set > limits.max_sql_set_operations:
+        raise SQLValidationError(f"The query combines {n_set + 1} SELECTs with UNION/INTERSECT/EXCEPT; at most "
+                                 f"{limits.max_sql_set_operations + 1} are allowed.", "too_complex")
 
     for f in tree.find_all(exp.Func):
         # Operators (AND, OR, comparisons, arithmetic) are Func subclasses in sqlglot; skip them.
@@ -174,11 +197,17 @@ def validate_sql(sql: str, catalog: SchemaCatalog, policy: DataPolicy, max_rows:
             f"The query references a column restricted for the {policy.role} role"
             + (f" (restricted: {', '.join(restricted)})." if restricted else "."), "restricted") from e
 
+    if policy.aggregate_only and not _is_aggregate(qualified):
+        raise SQLValidationError(
+            "Research access returns aggregated results only (counts, totals, averages or rates) — not "
+            "row-level records. Ask for a count or a breakdown instead.", "restricted")
+
     join_issues = check_joins(qualified, catalog)
     if join_issues and strict_joins:
         raise SQLValidationError(" ".join(join_issues), "invalid_join")
 
-    qualified = apply_row_filters(qualified, catalog, policy, cte_names)
+    listing = bool(policy.listing_row_filters) and reveals_records(qualified, catalog)
+    qualified = apply_row_filters(qualified, catalog, policy, cte_names, listing=listing)
 
     # One extra row lets the executor detect (and report) truncation.
     limit_added = False
@@ -189,17 +218,53 @@ def validate_sql(sql: str, catalog: SchemaCatalog, policy: DataPolicy, max_rows:
     # Pretty-printed SQL is what runs, so the SQL shown to users is exactly the SQL executed.
     final_sql = qualified.sql(dialect="sqlite", pretty=True)
     return ValidatedSQL(sql=final_sql, original_sql=sql.strip(), tables=tables, limit_added=limit_added,
-                        notes=join_issues)
+                        notes=join_issues,
+                        patient_scoped=listing and any(t in policy.listing_row_filters for t in tables))
+
+
+def _is_aggregate(tree: exp.Expression) -> bool:
+    """True when every row of the result is an aggregate (no individual record can come back)."""
+    selects = [tree] if isinstance(tree, exp.Select) else list(tree.find_all(exp.Select))[:1]
+    if not selects:
+        return False
+    outer = selects[0]
+    if outer.args.get("group"):
+        return True
+    projections = outer.expressions
+    return bool(projections) and all(p.find(exp.AggFunc) is not None for p in projections)
+
+
+IDENTIFYING_COLUMNS = {"patient_id", "first_name", "last_name", "date_of_birth"}
+
+
+def reveals_records(tree: exp.Expression, catalog: SchemaCatalog) -> bool:
+    """Does this query return individual patient records? Plain listings do; so do aggregates grouped
+    by a person or record identifier ("encounters per patient"). Counts, averages and breakdowns by a
+    category (department, status, month ...) do not."""
+    if not _is_aggregate(tree):
+        return True
+    from app.clinic.access import patient_link
+    record_keys = {t.primary_key.lower() for t in catalog.tables.values()
+                   if t.primary_key and patient_link(t, catalog)}
+    selects = [tree] if isinstance(tree, exp.Select) else list(tree.find_all(exp.Select))[:1]
+    group = selects[0].args.get("group") if selects else None
+    if not group:
+        return False
+    for g in group.expressions:
+        for col in g.find_all(exp.Column):
+            if col.name.lower() in IDENTIFYING_COLUMNS | record_keys:
+                return True
+    return False
 
 
 def apply_row_filters(tree: exp.Expression, catalog: SchemaCatalog, policy: DataPolicy,
-                      cte_names: set[str]) -> exp.Expression:
+                      cte_names: set[str], listing: bool = False) -> exp.Expression:
     """Row-level security: replace every reference to a row-filtered table with a subquery that
     selects only the role's permitted columns and only the permitted rows. Aliases are kept, so
     the rest of the (already qualified) query is unchanged."""
     for t in list(tree.find_all(exp.Table)):
         name = (t.name or "").lower()
-        cond = policy.row_filter(name)
+        cond = policy.row_filter(name, listing=listing)
         if not cond or name in cte_names:
             continue
         info = catalog.get(name)

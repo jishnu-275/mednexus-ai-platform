@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, setCsrfToken, setUnauthorizedHandler } from "../api/client";
 
-export type Role = "ADMIN" | "DOCTOR" | "NURSE" | "STAFF" | "ANALYST";
+export type Role = "ADMIN" | "DOCTOR" | "NURSE" | "STAFF" | "ANALYST" | "RECEPTIONIST" | "PATIENT";
 
 export interface User {
   id: number;
@@ -16,10 +16,15 @@ export interface User {
   employee_id: string | null;
   department: string | null;
   designation: string | null;
+  username?: string | null;
+  phone?: string | null;
+  analyst_subrole?: string | null;
+  patient_id?: string | null;
 }
 
 interface MePayload {
   user: User;
+  home?: string;
   csrf_token: string;
   capabilities: string[];
   pages: string[];
@@ -31,6 +36,8 @@ interface AuthState {
   capabilities: string[];
   pages: string[];
   dataAccess: MePayload["data_access"] | null;
+  /** Landing page id decided by the server (e.g. reception.home for the shared reception account). */
+  home: string;
   loading: boolean;
   can: (capability: string) => boolean;
   canPage: (page: string) => boolean;
@@ -89,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       capabilities: me?.capabilities ?? [],
       pages: me?.pages ?? [],
       dataAccess: me?.data_access ?? null,
+      home: me?.home ?? "dashboard",
       loading,
       can: (c: string) => !!me?.capabilities.includes(c),
       canPage: (p: string) => !!me?.pages.includes(p),
@@ -113,4 +121,6 @@ export const ROLE_LABEL: Record<Role, string> = {
   NURSE: "Nurse",
   STAFF: "Operations Staff",
   ANALYST: "Analyst",
+  RECEPTIONIST: "Reception (shared account)",
+  PATIENT: "Patient",
 };

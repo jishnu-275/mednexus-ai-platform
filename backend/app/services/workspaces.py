@@ -123,6 +123,19 @@ _PAGES = [
     Page("analytics.financial", "Financial Analytics", "Billing, payments and insurance analyses.", "analytics",
          analyses=FINANCIAL_ANALYSES),
     Page("analytics.builder", "Custom Chart Builder", "Build your own aggregate charts.", "builder"),
+    # Clinical workflow pages (data comes from /api/* clinical endpoints, always patient-scoped).
+    Page("admin.accounts", "Account Management", "Create and manage every account (Super Admin only).", "special"),
+    Page("notifications", "Notifications", "Your in-application notifications and clinical messages.", "special"),
+    Page("doctor.home", "Doctor Dashboard", "Appointments, patients, emergencies, referrals and reviews.", "special"),
+    Page("nurse.home", "Nurse Dashboard", "Assigned patients, triage, orders, medications and handovers.", "special"),
+    Page("clinical.mypatients", "My Patients", "Patients in your care and their central record.", "special"),
+    Page("clinical.emergency", "Emergency", "Emergency registration, triage and the live emergency queue.", "special"),
+    Page("clinical.referrals", "Referrals", "Incoming and outgoing specialist referrals.", "special"),
+    Page("doctor.schedule", "My Schedule", "Availability, leave and appointments.", "special"),
+    Page("reception.home", "Reception Desk", "Operator sign-in, patient search and registration, check-in.", "special"),
+    Page("reception.appointments", "Appointments", "Book, reschedule, cancel and check in appointments.", "special"),
+    Page("reception.directory", "Doctor Directory", "Doctors by department and specialization.", "special"),
+    Page("portal.home", "My Health Record", "Your appointments, results, prescriptions and referrals.", "special"),
 ]
 
 PAGE_DEFS: dict[str, Page] = {p.id: p for p in _PAGES}

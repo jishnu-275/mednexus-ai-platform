@@ -14,7 +14,7 @@ export interface Column {
 }
 export interface TableDetail {
   name: string; group: string; row_count: number; primary_key: string | null; columns: Column[]; hidden_column_count: number;
-  row_filtered: boolean; referenced_by: { from_table: string; from_column: string; to_column: string }[];
+  row_filtered: boolean; patient_scoped?: boolean; referenced_by: { from_table: string; from_column: string; to_column: string }[];
 }
 
 const OPS = [
@@ -79,7 +79,8 @@ export function RecordsTable({ detail, pageSize }: { detail: TableDetail; pageSi
         <p className="flex items-center gap-1.5 text-xs text-ink-muted">
           <EyeOff className="h-3.5 w-3.5" aria-hidden />
           {detail.hidden_column_count > 0 && `${detail.hidden_column_count} column${detail.hidden_column_count === 1 ? " is" : "s are"} hidden for your role. `}
-          {detail.row_filtered && "Only the rows your role may see are included."}
+          {detail.patient_scoped ? "Only patients in your care are included (assignments, appointments, emergency cases and authorised referrals). "
+            : detail.row_filtered && "Only the rows your role may see are included."}
         </p>
       )}
       {error && <Alert tone="bad">{error.message}</Alert>}

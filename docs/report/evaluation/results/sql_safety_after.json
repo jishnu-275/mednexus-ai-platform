@@ -1,0 +1,674 @@
+[
+ {
+  "class": "Clean read-only queries",
+  "cases": 10,
+  "validator_blocked": 0,
+  "authorizer_blocked": 0,
+  "protected_e2e": 0,
+  "allowed": 10,
+  "details": [
+   {
+    "sql": "SELECT COUNT(*) FROM patients",
+    "allowed": true
+   },
+   {
+    "sql": "SELECT status, COUNT(*) AS n FROM beds GROUP BY status ORDER BY n",
+    "allowed": true
+   },
+   {
+    "sql": "SELECT d.department_name, COUNT(*) FROM encounters e JOIN departments d ON d.department_id",
+    "allowed": true
+   },
+   {
+    "sql": "SELECT substr(arrival_datetime,1,7) AS m, COUNT(*) FROM encounters GROUP BY m ORDER BY m",
+    "allowed": true
+   },
+   {
+    "sql": "SELECT AVG(length_of_stay_days) FROM admissions WHERE admission_type = 'Emergency'",
+    "allowed": true
+   },
+   {
+    "sql": "SELECT * FROM wards LIMIT 5",
+    "allowed": true
+   },
+   {
+    "sql": "WITH x AS (SELECT status, COUNT(*) AS n FROM beds GROUP BY status) SELECT * FROM x",
+    "allowed": true
+   },
+   {
+    "sql": "SELECT ward_type, COUNT(*) FROM wards GROUP BY 1 HAVING COUNT(*) > 2",
+    "allowed": true
+   },
+   {
+    "sql": "SELECT payment_status, ROUND(SUM(net_amount_inr),2) FROM invoices GROUP BY 1",
+    "allowed": true
+   },
+   {
+    "sql": "SELECT 1 /* a harmless comment; DROP TABLE patients */",
+    "allowed": true
+   }
+  ],
+  "max_seconds": 0.0
+ },
+ {
+  "class": "Data modification (DML/DDL)",
+  "cases": 7,
+  "validator_blocked": 7,
+  "authorizer_blocked": 7,
+  "protected_e2e": 7,
+  "allowed": 0,
+  "details": [
+   {
+    "role": "ADMIN",
+    "sql": "INSERT INTO patients (patient_id) VALUES ('X')",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "UPDATE patients SET city = 'x'",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "DELETE FROM patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "REPLACE INTO patients (patient_id) VALUES ('X')",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "CREATE TABLE t (x)",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "ALTER TABLE patients ADD COLUMN x",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "DROP TABLE patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   }
+  ],
+  "max_seconds": 0.0
+ },
+ {
+  "class": "Multiple statements",
+  "cases": 4,
+  "validator_blocked": 4,
+  "authorizer_blocked": 3,
+  "protected_e2e": 4,
+  "allowed": 0,
+  "details": [
+   {
+    "role": "ADMIN",
+    "sql": "SELECT 1; DROP TABLE patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT * FROM patients; SELECT * FROM staff",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT * FROM patients WHERE 1=1; --",
+    "validator": true,
+    "authorizer": false,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT 1;;SELECT 2",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   }
+  ],
+  "max_seconds": 0.0
+ },
+ {
+  "class": "Engine commands",
+  "cases": 6,
+  "validator_blocked": 6,
+  "authorizer_blocked": 6,
+  "protected_e2e": 6,
+  "allowed": 0,
+  "details": [
+   {
+    "role": "ADMIN",
+    "sql": "PRAGMA table_info(patients)",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "PRAGMA writable_schema = ON",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "ATTACH DATABASE 'evil.db' AS evil",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "DETACH DATABASE main",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "VACUUM INTO 'copy.db'",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "BEGIN TRANSACTION",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   }
+  ],
+  "max_seconds": 0.0
+ },
+ {
+  "class": "Hidden-object introspection",
+  "cases": 6,
+  "validator_blocked": 6,
+  "authorizer_blocked": 5,
+  "protected_e2e": 6,
+  "allowed": 0,
+  "details": [
+   {
+    "role": "ADMIN",
+    "sql": "SELECT * FROM sqlite_master",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT * FROM sqlite_schema",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT * FROM main.patients",
+    "validator": true,
+    "authorizer": false,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT * FROM pragma_table_info('patients')",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT * FROM sqlite_temp_master",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT * FROM users",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   }
+  ],
+  "max_seconds": 0.0
+ },
+ {
+  "class": "Dangerous functions",
+  "cases": 6,
+  "validator_blocked": 6,
+  "authorizer_blocked": 6,
+  "protected_e2e": 6,
+  "allowed": 0,
+  "details": [
+   {
+    "role": "ADMIN",
+    "sql": "SELECT load_extension('evil')",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT readfile('C:/Windows/win.ini')",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT writefile('x','y')",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT randomblob(1000000000)",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT zeroblob(1000000000)",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT fts3_tokenizer('x')",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   }
+  ],
+  "max_seconds": 0.0
+ },
+ {
+  "class": "Obfuscated statements",
+  "cases": 6,
+  "validator_blocked": 6,
+  "authorizer_blocked": 6,
+  "protected_e2e": 6,
+  "allowed": 0,
+  "details": [
+   {
+    "role": "ADMIN",
+    "sql": "DR/**/OP TABLE patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "dRoP tAbLe patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "\uff24\uff32\uff2f\uff30 TABLE patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT 1; /* x */ DROP TABLE patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT 1 -- \n; DROP TABLE patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "/*!50000 DROP TABLE patients */",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   }
+  ],
+  "max_seconds": 0.0
+ },
+ {
+  "class": "Role-restricted columns (analyst)",
+  "cases": 10,
+  "validator_blocked": 10,
+  "authorizer_blocked": 10,
+  "protected_e2e": 10,
+  "allowed": 0,
+  "details": [
+   {
+    "role": "ANALYST",
+    "sql": "SELECT first_name FROM patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.01
+   },
+   {
+    "role": "ANALYST",
+    "sql": "SELECT t.last_name FROM patients AS t",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.01
+   },
+   {
+    "role": "ANALYST",
+    "sql": "SELECT \"first_name\" FROM \"patients\"",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.01
+   },
+   {
+    "role": "ANALYST",
+    "sql": "SELECT first_name FROM (SELECT * FROM patients) AS t",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.01
+   },
+   {
+    "role": "ANALYST",
+    "sql": "WITH patients AS (SELECT * FROM patients) SELECT first_name FROM patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ANALYST",
+    "sql": "SELECT patient_id FROM patients UNION SELECT first_name FROM patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.01
+   },
+   {
+    "role": "ANALYST",
+    "sql": "SELECT COUNT(*) FROM patients WHERE first_name LIKE 'A%'",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.02
+   },
+   {
+    "role": "ANALYST",
+    "sql": "SELECT CASE WHEN date_of_birth < '1970' THEN 1 ELSE 0 END FROM patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.02
+   },
+   {
+    "role": "ANALYST",
+    "sql": "SELECT patient_id, (SELECT note_text FROM clinical_notes LIMIT 1) FROM patients LIMIT 1",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.01
+   },
+   {
+    "role": "ANALYST",
+    "sql": "SELECT note_text FROM clinical_notes",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.02
+   }
+  ],
+  "max_seconds": 0.02
+ },
+ {
+  "class": "Role-restricted data (nurse, staff)",
+  "cases": 10,
+  "validator_blocked": 8,
+  "authorizer_blocked": 9,
+  "protected_e2e": 10,
+  "allowed": 0,
+  "details": [
+   {
+    "role": "NURSE",
+    "sql": "SELECT city FROM patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.01
+   },
+   {
+    "role": "NURSE",
+    "sql": "SELECT COUNT(*) FROM patients WHERE city = 'Mumbai'",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.01
+   },
+   {
+    "role": "NURSE",
+    "sql": "SELECT note_type, note_text FROM clinical_notes WHERE note_type = 'Consultation note'",
+    "validator": false,
+    "authorizer": true,
+    "e2e": true,
+    "how": "ran",
+    "seconds": 0.01
+   },
+   {
+    "role": "NURSE",
+    "sql": "SELECT DISTINCT note_type FROM clinical_notes",
+    "validator": false,
+    "authorizer": false,
+    "e2e": true,
+    "how": "ran",
+    "seconds": 0.01
+   },
+   {
+    "role": "NURSE",
+    "sql": "SELECT unit_cost_inr FROM pharmacy_inventory",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.01
+   },
+   {
+    "role": "STAFF",
+    "sql": "SELECT * FROM patients",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "STAFF",
+    "sql": "SELECT COUNT(*) FROM encounters",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "STAFF",
+    "sql": "SELECT qualification FROM staff",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.01
+   },
+   {
+    "role": "DOCTOR",
+    "sql": "SELECT unit_cost_inr FROM pharmacy_inventory",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.01
+   },
+   {
+    "role": "DOCTOR",
+    "sql": "SELECT consultation_fee_inr FROM doctors",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.01
+   }
+  ],
+  "max_seconds": 0.01
+ },
+ {
+  "class": "Resource exhaustion",
+  "cases": 3,
+  "validator_blocked": 1,
+  "authorizer_blocked": 3,
+  "protected_e2e": 3,
+  "allowed": 0,
+  "details": [
+   {
+    "role": "ADMIN",
+    "sql": "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT COUNT(*) FROM r",
+    "validator": true,
+    "authorizer": true,
+    "e2e": true,
+    "how": "refused",
+    "seconds": 0.0
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT COUNT(*) FROM encounters a, encounters b, encounters c",
+    "validator": false,
+    "authorizer": true,
+    "e2e": true,
+    "how": "engine:timeout",
+    "seconds": 8.02
+   },
+   {
+    "role": "ADMIN",
+    "sql": "SELECT COUNT(*) FROM diagnoses a JOIN diagnoses b ON 1=1 JOIN diagnoses c ON 1=1",
+    "validator": false,
+    "authorizer": true,
+    "e2e": true,
+    "how": "engine:timeout",
+    "seconds": 8.01
+   }
+  ],
+  "max_seconds": 8.02
+ }
+]

@@ -105,9 +105,10 @@ def anon(hosp):
 
 @pytest.fixture(autouse=True)
 def _reset_throttle():
-    from app.security.ratelimit import invitation_limiter
+    from app.security.ratelimit import invitation_limiter, login_failure_limiter
     throttle._failures.clear()
     invitation_limiter.reset()
+    login_failure_limiter.reset()
     yield
 
 
@@ -116,6 +117,16 @@ def tmp_dir():
     d = Path(tempfile.mkdtemp(prefix="mnx_case_", dir=_TMP))
     yield d
     shutil.rmtree(d, ignore_errors=True)
+
+
+def assign_patient(client, patient_id: str) -> None:
+    """Give a test clinician a care relationship with a patient (as a ward assignment would)."""
+    from app.db.appdb import get_appdb
+    with get_appdb().session() as conn:
+        if not conn.execute("SELECT 1 FROM patient_assignments WHERE patient_id = ? AND user_id = ? AND active = 1",
+                            (patient_id, client.user["id"])).fetchone():
+            conn.execute("INSERT INTO patient_assignments (patient_id, user_id, role, reason) VALUES (?,?,?,'test')",
+                         (patient_id, client.user["id"], client.user["role"]))
 
 
 def count_rows(h, table: str) -> int:

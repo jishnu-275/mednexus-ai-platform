@@ -9,23 +9,25 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from app.db.hospital import SchemaCatalog, TableInfo
 from app.security.permissions import DataPolicy
 
 # Everyday words → table. Keys are matched as whole words (plural forms handled by _variants).
 TABLE_SYNONYMS: dict[str, list[str]] = {
-    "patients": ["patient", "people", "person", "demographic"],
+    "patients": ["patient", "people", "person", "individual", "demographic", "age", "aged", "older", "younger",
+                 "years old", "gender", "date of birth", "dob"],
     "encounters": ["encounter", "consultation", "opd", "ipd", "chief complaint", "triage level"],
     "admissions": ["admission", "admitted", "inpatient", "hospitalization", "hospitalisation",
                    "length of stay", "los", "discharge disposition"],
-    "appointments": ["appointment", "booking", "no-show", "no show", "booking channel"],
+    "appointments": ["appointment", "booking", "consultation booking", "no-show", "no show", "booking channel"],
     "emergency_visits": ["emergency visit", "ed visit", "er visit", "emergency department", "triage category",
                          "time to clinician", "presenting problem", "arrival mode"],
     "diagnoses": ["diagnosis", "diagnoses", "diagnosed", "condition"],
     "diagnosis_catalog": ["diagnosis name", "diagnosis category", "icd"],
     "lab_orders": ["lab order", "lab test", "laboratory order", "test ordered", "specimen"],
-    "lab_results": ["lab result", "test result", "result value", "abnormal result"],
+    "lab_results": ["lab result", "laboratory result", "test result", "result value", "abnormal result"],
     "lab_test_catalog": ["test name"],
     "observations": ["observation", "vital", "vitals", "blood pressure", "bp", "bmi", "weight", "height",
                      "blood glucose", "heart rate", "temperature", "respiratory rate"],
@@ -47,12 +49,12 @@ TABLE_SYNONYMS: dict[str, list[str]] = {
     "beds": ["bed", "occupancy", "occupied"],
     "wards": ["ward", "floor"],
     "departments": ["department", "dept", "specialty"],
-    "doctors": ["doctor", "physician", "specialization", "consultation fee"],
+    "doctors": ["doctor", "physician", "specialist", "medical professional", "specialization", "consultation fee"],
     "staff": ["staff", "employee", "workforce", "nurses", "qualification", "experience"],
     "staff_attendance": ["attendance", "shift", "absent", "hours worked"],
     "staff_payroll": ["payroll", "salary", "net pay", "base pay", "allowance", "deduction"],
-    "invoices": ["invoice", "bill", "billing", "billed", "net amount", "gross amount", "discount", "tax",
-                 "payment status"],
+    "invoices": ["invoice", "bill", "billing", "billed", "billing total", "net amount", "gross amount", "discount",
+                 "tax", "payment status"],
     "payments": ["payment", "paid", "payment method", "upi", "cash"],
     "insurance_claims": ["claim", "claims", "rejection reason", "approved amount"],
     "insurance_policies": ["insurance policy", "insurer", "coverage", "policy type"],
@@ -81,6 +83,66 @@ TABLE_SYNONYMS: dict[str, list[str]] = {
     "text2sql_examples": ["example question"],
 }
 
+# Words that name the *entity* a table holds (used to spot "patients with their appointments",
+# "departments with the most patients"). Only tables present in the catalog are ever used.
+ENTITY_SYNONYMS: dict[str, list[str]] = {
+    "patients": ["patient", "people", "person", "individual"],
+    "doctors": ["doctor", "physician", "specialist", "medical professional"],
+    "encounters": ["encounter", "consultation"],
+    "admissions": ["admission", "hospitalization", "hospitalisation", "inpatient stay"],
+    "appointments": ["appointment", "booking", "consultation booking"],
+    "emergency_visits": ["emergency visit", "ed visit", "er visit"],
+    "diagnoses": ["diagnosis", "diagnoses"],
+    "lab_orders": ["lab order", "laboratory order"],
+    "lab_results": ["lab result", "laboratory result", "test result"],
+    "prescriptions": ["prescription"],
+    "surgeries": ["surgery", "surgeries", "operation"],
+    "departments": ["department", "dept"],
+    "wards": ["ward"],
+    "beds": ["bed"],
+    "staff": ["staff", "employee", "staff member"],
+    "invoices": ["invoice", "bill"],
+    "payments": ["payment"],
+    "insurance_claims": ["insurance claim", "claim"],
+    "medicine_catalog": ["medicine", "medication", "drug"],
+    "allergies": ["allergy", "allergies"],
+    "immunizations": ["immunization", "immunisation", "vaccination"],
+    "referrals": ["referral"],
+    "suppliers": ["supplier", "vendor"],
+    "medical_equipment": ["equipment", "device"],
+    "patient_feedback": ["feedback"],
+    "observations": ["observation"],
+    "clinical_notes": ["clinical note"],
+    "radiology_studies": ["radiology study", "imaging study", "scan"],
+    "transfusions": ["transfusion"],
+    "purchase_orders": ["purchase order"],
+    "symptoms": ["symptom"],
+}
+
+# Everyday words → a specific column. Applied only when that table and column exist in the catalog
+# and the role may read them, so a synonym can never point at a column that is not there.
+COLUMN_SYNONYMS: dict[tuple[str, str], list[str]] = {
+    ("patients", "sex_at_birth"): ["sex", "gender"],
+    ("patients", "city"): ["city", "town", "home city", "location"],
+    ("patients", "date_of_birth"): ["dob", "birth date", "birthday", "date of birth"],
+    ("patients", "blood_group"): ["blood type"],
+    ("invoices", "net_amount_inr"): ["net amount", "billing total", "billed amount", "invoice amount", "bill amount",
+                                     "invoice total"],
+    ("invoices", "gross_amount_inr"): ["gross amount"],
+    ("invoices", "invoice_date"): ["billing date", "invoice date"],
+    ("admissions", "length_of_stay_days"): ["length of stay", "los", "stay length", "stay duration", "stay"],
+    ("appointments", "wait_minutes"): ["wait", "waiting time", "wait time"],
+    ("appointments", "appointment_datetime"): ["appointment date", "appointment time"],
+    ("doctors", "consultation_fee_inr"): ["consultation fee", "fee", "fees"],
+    ("staff", "years_experience"): ["experience", "years of experience"],
+    ("payments", "amount_inr"): ["amount", "payment amount"],
+    ("departments", "department_name"): ["department", "name"],
+    ("wards", "ward_name"): ["ward", "name"],
+    ("admissions", "admission_datetime"): ["admission date"],
+    ("admissions", "discharge_datetime"): ["discharge date"],
+    ("encounters", "arrival_datetime"): ["arrival date", "encounter date", "arrival time"],
+}
+
 STOPWORDS = {"the", "a", "an", "of", "in", "by", "for", "and", "or", "to", "with", "what", "which", "how",
              "many", "is", "are", "was", "were", "show", "me", "list", "give", "all", "per", "each", "on",
              "from", "number", "count", "total", "average", "avg", "mean", "top", "most", "least", "do",
@@ -105,8 +167,17 @@ def _variants(term: str) -> set[str]:
     return out
 
 
+@lru_cache(maxsize=None)
+def _phrase_pattern(phrase: str) -> re.Pattern:
+    """One compiled pattern per phrase (singular/plural variants as alternatives). Linking asks about
+    thousands of distinct phrases per question; compiling a fresh pattern for each, as before, was the
+    largest single cost of answering a question."""
+    alternatives = "|".join(re.escape(v) for v in sorted(_variants(phrase), key=len, reverse=True))
+    return re.compile(rf"(?<![a-z0-9])(?:{alternatives})(?![a-z0-9])")
+
+
 def phrase_in(phrase: str, text: str) -> bool:
-    return any(re.search(rf"(?<![a-z0-9]){re.escape(v)}(?![a-z0-9])", text) for v in _variants(phrase))
+    return _phrase_pattern(phrase).search(text) is not None
 
 
 def column_phrases(column: str) -> list[str]:
@@ -189,7 +260,10 @@ def restricted_requests(question: str, catalog: SchemaCatalog, policy: DataPolic
                                      f"name of the {entity}", f"names of the {tname}", f"{entity} called"]
             if col == "date_of_birth":
                 phrases = phrases + ["dob", "birth date", "birthday", "birthdate"]
-            if any(phrase_in(ph, q) for ph in phrases):
+            # "whose names start with A", "list their names": a bare "names" about people in this table.
+            bare_name = col in {"first_name", "last_name"} and re.search(
+                r"(?:^|\b(?:their|his|her|whose|with|full|first|last|surnames?|and)\s+)names?\b|\bnames?\s+of\b|^\w+\s+names?\b", q)
+            if any(phrase_in(ph, q) for ph in phrases) or bare_name:
                 hits.append(f"{tname}.{col}")
     return hits
 

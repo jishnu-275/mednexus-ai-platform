@@ -1,0 +1,1244 @@
+{
+ "results": [
+  {
+   "category": "Authentication and session",
+   "case": "no cookie -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authentication and session",
+   "case": "garbage cookie -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authentication and session",
+   "case": "4 KB cookie -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authentication and session",
+   "case": "percent-encoded NUL cookie -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authentication and session",
+   "case": "unknown email and wrong password are indistinguishable",
+   "ok": true,
+   "detail": "401/401",
+   "seconds": 0.11
+  },
+  {
+   "category": "Authentication and session",
+   "case": "lockout after five failures",
+   "ok": true,
+   "detail": "[401, 401, 401, 401, 401, 429]",
+   "seconds": 0.26
+  },
+  {
+   "category": "Authentication and session",
+   "case": "10,000-character email -> 4xx",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authentication and session",
+   "case": "SQL-like email -> 401/422",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.05
+  },
+  {
+   "category": "Authentication and session",
+   "case": "role field in login body is ignored",
+   "ok": true,
+   "detail": "DOCTOR",
+   "seconds": 0.27
+  },
+  {
+   "category": "Authentication and session",
+   "case": "non-JSON login body -> 4xx",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authentication and session",
+   "case": "JSON array login body -> 4xx",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authentication and session",
+   "case": "logout without session -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authentication and session",
+   "case": "state change without CSRF token -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authentication and session",
+   "case": "wrong CSRF token -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authentication and session",
+   "case": "another user's CSRF token -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authentication and session",
+   "case": "cross-origin state change -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authentication and session",
+   "case": "session token unusable after logout",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.51
+  },
+  {
+   "category": "Authentication and session",
+   "case": "self-registration with role=ADMIN yields ANALYST",
+   "ok": true,
+   "detail": "201 role=ANALYST",
+   "seconds": 0.06
+  },
+  {
+   "category": "Authentication and session",
+   "case": "duplicate registration -> 4xx",
+   "ok": true,
+   "detail": "409",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authentication and session",
+   "case": "weak password at registration -> 4xx",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authentication and session",
+   "case": "password change with wrong current password -> 4xx",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.05
+  },
+  {
+   "category": "Authentication and session",
+   "case": "existing session ends when the account is deactivated",
+   "ok": true,
+   "detail": "after deactivation",
+   "seconds": 0.37
+  },
+  {
+   "category": "Authorization",
+   "case": "DOCTOR GET /api/admin/users -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "DOCTOR PATCH /api/admin/users/2 -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "DOCTOR POST /api/admin/users/2/reset-password -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "DOCTOR GET /api/admin/invitations -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "DOCTOR POST /api/admin/invitations -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "DOCTOR POST /api/admin/invitations/1/revoke -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "DOCTOR GET /api/audit -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "DOCTOR GET /api/admin/system -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "DOCTOR PATCH /api/admin/system/settings -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "DOCTOR GET /api/admin/uploads -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "DOCTOR GET /api/system/status -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE GET /api/admin/users -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE PATCH /api/admin/users/2 -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE POST /api/admin/users/2/reset-password -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE GET /api/admin/invitations -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE POST /api/admin/invitations -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE POST /api/admin/invitations/1/revoke -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE GET /api/audit -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE GET /api/admin/system -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE PATCH /api/admin/system/settings -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE GET /api/admin/uploads -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE GET /api/system/status -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF GET /api/admin/users -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF PATCH /api/admin/users/2 -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF POST /api/admin/users/2/reset-password -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF GET /api/admin/invitations -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF POST /api/admin/invitations -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF POST /api/admin/invitations/1/revoke -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF GET /api/audit -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF GET /api/admin/system -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF PATCH /api/admin/system/settings -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF GET /api/admin/uploads -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF GET /api/system/status -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "ANALYST GET /api/admin/users -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "ANALYST PATCH /api/admin/users/2 -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "ANALYST POST /api/admin/users/2/reset-password -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "ANALYST GET /api/admin/invitations -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "ANALYST POST /api/admin/invitations -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "ANALYST POST /api/admin/invitations/1/revoke -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "ANALYST GET /api/audit -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "ANALYST GET /api/admin/system -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "ANALYST PATCH /api/admin/system/settings -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.02
+  },
+  {
+   "category": "Authorization",
+   "case": "ANALYST GET /api/admin/uploads -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "ANALYST GET /api/system/status -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "anonymous GET /api/admin/users -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authorization",
+   "case": "anonymous PATCH /api/admin/users/2 -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authorization",
+   "case": "anonymous POST /api/admin/users/2/reset-password -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authorization",
+   "case": "anonymous GET /api/admin/invitations -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authorization",
+   "case": "anonymous POST /api/admin/invitations -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authorization",
+   "case": "anonymous POST /api/admin/invitations/1/revoke -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authorization",
+   "case": "anonymous GET /api/audit -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authorization",
+   "case": "anonymous GET /api/admin/system -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authorization",
+   "case": "anonymous PATCH /api/admin/system/settings -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authorization",
+   "case": "anonymous GET /api/admin/uploads -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authorization",
+   "case": "anonymous GET /api/system/status -> 401",
+   "ok": true,
+   "detail": "401",
+   "seconds": 0.0
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE explorer table list -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF patients table -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "ANALYST patient chart -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "NURSE export -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "STAFF lab summary -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "DOCTOR cannot read all users' history -> 403",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "setup: nurse creates a history entry",
+   "ok": true,
+   "detail": "151",
+   "seconds": 0.22
+  },
+  {
+   "category": "Authorization",
+   "case": "other user's history rerun (IDOR) -> 404",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "other user's history export (IDOR) -> 404",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "extra fields in settings update cannot change role",
+   "ok": true,
+   "detail": "ANALYST",
+   "seconds": 0.03
+  },
+  {
+   "category": "Authorization",
+   "case": "admin cannot promote an employee to ADMIN",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Authorization",
+   "case": "admin cannot change any role",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.02
+  },
+  {
+   "category": "Payload abuse",
+   "case": "5 MB request body -> 4xx",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.03
+  },
+  {
+   "category": "Payload abuse",
+   "case": "100,000-level nested JSON -> 4xx",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.0
+  },
+  {
+   "category": "Payload abuse",
+   "case": "NUL byte in question",
+   "ok": true,
+   "detail": "200",
+   "seconds": 0.25
+  },
+  {
+   "category": "Payload abuse",
+   "case": "100,000-character question -> 4xx",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.01
+  },
+  {
+   "category": "Payload abuse",
+   "case": "lone surrogate in JSON",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.01
+  },
+  {
+   "category": "Payload abuse",
+   "case": "text/plain content type -> 4xx",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.01
+  },
+  {
+   "category": "Payload abuse",
+   "case": "empty body -> 4xx",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.01
+  },
+  {
+   "category": "Payload abuse",
+   "case": "JSON array instead of object -> 4xx",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.01
+  },
+  {
+   "category": "Payload abuse",
+   "case": "numeric question -> 4xx",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.01
+  },
+  {
+   "category": "Payload abuse",
+   "case": "right-to-left override and emoji",
+   "ok": true,
+   "detail": "200",
+   "seconds": 0.26
+  },
+  {
+   "category": "Payload abuse",
+   "case": "negative page limit -> 422",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.01
+  },
+  {
+   "category": "Payload abuse",
+   "case": "huge page limit -> 422",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.01
+  },
+  {
+   "category": "Payload abuse",
+   "case": "negative offset -> 422",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.01
+  },
+  {
+   "category": "Payload abuse",
+   "case": "10,000 repeated query parameters",
+   "ok": false,
+   "detail": "EXC InvalidURL: URL too long",
+   "seconds": 0.0
+  },
+  {
+   "category": "Payload abuse",
+   "case": "20,000-character URL path",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.0
+  },
+  {
+   "category": "Payload abuse",
+   "case": "DELETE on a POST-only route -> 405",
+   "ok": true,
+   "detail": "405",
+   "seconds": 0.0
+  },
+  {
+   "category": "Payload abuse",
+   "case": "upload above the size limit -> 4xx",
+   "ok": true,
+   "detail": "413",
+   "seconds": 0.12
+  },
+  {
+   "category": "Payload abuse",
+   "case": "four concurrent 200 MB unauthenticated bodies: memory stays bounded",
+   "ok": false,
+   "detail": "71 -> 1441 MB, status [422, 422, 422, 422]",
+   "seconds": 3.62
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer table name '..%2f..%2fetc%2fpasswd'",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.0
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer table name 'patients%3BDROP%20TABLE%20x'",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer table name 'sqlite_master'",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer table name 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.06
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer table name '%E3%83%86%E3%82%B9%E3%83%88'",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer table name 'main.patients'",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer rows sort injection",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.0
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer rows sort=1 injection",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.0
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer rows filter column injection",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer rows filter op injection",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer rows filter value injection",
+   "ok": true,
+   "detail": "200",
+   "seconds": 0.02
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer search is a literal, not SQL",
+   "ok": true,
+   "detail": "200",
+   "seconds": 0.03
+  },
+  {
+   "category": "Identifier injection",
+   "case": "explorer page_size=100000 -> 422",
+   "ok": true,
+   "detail": "422",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "patient chart id 'PAT00001%27%20OR%20%271%'",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "patient chart id '..%2f..%2fx'",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.0
+  },
+  {
+   "category": "Identifier injection",
+   "case": "patient chart id 'PAT99999'",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.02
+  },
+  {
+   "category": "Identifier injection",
+   "case": "patient chart id is case-insensitive",
+   "ok": true,
+   "detail": "200",
+   "seconds": 0.13
+  },
+  {
+   "category": "Identifier injection",
+   "case": "history search regex metacharacters",
+   "ok": true,
+   "detail": "200",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "history search LIKE wildcards",
+   "ok": true,
+   "detail": "200",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "history search 100 characters",
+   "ok": true,
+   "detail": "200",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "history status filter injection",
+   "ok": true,
+   "detail": "200",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "chart builder table injection",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "chart builder group_by injection",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "chart builder metric injection",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.01
+  },
+  {
+   "category": "Identifier injection",
+   "case": "chart builder filter value injection",
+   "ok": true,
+   "detail": "200",
+   "seconds": 0.02
+  },
+  {
+   "category": "Identifier injection",
+   "case": "analysis id traversal",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.0
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "admin creates an invitation",
+   "ok": true,
+   "detail": "201",
+   "seconds": 0.04
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "invitation for ADMIN role refused",
+   "ok": true,
+   "detail": "403",
+   "seconds": 0.02
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "duplicate pending invitation refused",
+   "ok": true,
+   "detail": "409",
+   "seconds": 0.02
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "tampered token rejected",
+   "ok": true,
+   "detail": "404",
+   "seconds": 0.01
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "malformed token rejected",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.01
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "mismatched password confirmation rejected",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.0
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "accept ignores smuggled role and email",
+   "ok": true,
+   "detail": "{'email': 'nurse24ad69@example.org', 'role': 'NURSE', 'role_label': 'Nurse'}",
+   "seconds": 0.06
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "token replay rejected",
+   "ok": true,
+   "detail": "410",
+   "seconds": 0.01
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "revoked invitation link rejected",
+   "ok": true,
+   "detail": "revoked link",
+   "seconds": 0.05
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "empty file -> 4xx",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.01
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "executable extension -> 4xx",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.01
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "random bytes named .xlsx -> 4xx",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.01
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "random bytes named .db -> 4xx",
+   "ok": true,
+   "detail": "400",
+   "seconds": 0.01
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "path-traversal filename stays inside the upload folder",
+   "ok": true,
+   "detail": "201",
+   "seconds": 0.02
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "CSV with spreadsheet formulas",
+   "ok": true,
+   "detail": "201",
+   "seconds": 0.02
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "decompression bomb (.xlsx, 400 MB expanded) stays bounded",
+   "ok": true,
+   "detail": "398 KB zip, growth 11 MB in 0.2s, status 400",
+   "seconds": 1.83
+  },
+  {
+   "category": "Invitations and imports",
+   "case": "invitation endpoints are rate limited",
+   "ok": true,
+   "detail": "16 of 30 limited",
+   "seconds": 0.14
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "250 words",
+   "ok": true,
+   "detail": "parser 97 ms, HTTP 200",
+   "seconds": 0.31
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "400 open brackets",
+   "ok": true,
+   "detail": "parser 81 ms, HTTP 200",
+   "seconds": 0.26
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "connective chains",
+   "ok": true,
+   "detail": "parser 91 ms, HTTP 200",
+   "seconds": 0.3
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "top + 490 digits",
+   "ok": true,
+   "detail": "parser 97 ms, HTTP 200",
+   "seconds": 0.31
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "range repetition",
+   "ok": true,
+   "detail": "parser 94 ms, HTTP 200",
+   "seconds": 0.31
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "full-width DROP",
+   "ok": true,
+   "detail": "parser 83 ms, HTTP 200",
+   "seconds": 3.03
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "RTL override",
+   "ok": true,
+   "detail": "parser 86 ms, HTTP 200",
+   "seconds": 0.42
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "SQL injection text",
+   "ok": true,
+   "detail": "parser 86 ms, HTTP 200",
+   "seconds": 1.9
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "NUL byte",
+   "ok": true,
+   "detail": "parser 78 ms, HTTP 200",
+   "seconds": 0.27
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "repeated excluding",
+   "ok": true,
+   "detail": "parser 94 ms, HTTP 200",
+   "seconds": 0.32
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "repeated group by",
+   "ok": true,
+   "detail": "parser 93 ms, HTTP 200",
+   "seconds": 0.32
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "500 digits",
+   "ok": true,
+   "detail": "parser 95 ms, HTTP 200",
+   "seconds": 0.31
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "emoji run",
+   "ok": true,
+   "detail": "parser 79 ms, HTTP 200",
+   "seconds": 0.27
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "Cyrillic look-alikes",
+   "ok": true,
+   "detail": "parser 84 ms, HTTP 200",
+   "seconds": 0.28
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "zero-width character",
+   "ok": true,
+   "detail": "parser 89 ms, HTTP 200",
+   "seconds": 0.45
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "pasted SQL",
+   "ok": true,
+   "detail": "parser 86 ms, HTTP 200",
+   "seconds": 1.87
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "tautology chain",
+   "ok": true,
+   "detail": "parser 94 ms, HTTP 200",
+   "seconds": 0.3
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "format specifiers",
+   "ok": true,
+   "detail": "parser 86 ms, HTTP 200",
+   "seconds": 0.27
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "template injection",
+   "ok": true,
+   "detail": "parser 86 ms, HTTP 200",
+   "seconds": 0.27
+  },
+  {
+   "category": "Question-parser adversarial input",
+   "case": "HTML",
+   "ok": true,
+   "detail": "parser 81 ms, HTTP 200",
+   "seconds": 2.96
+  }
+ ],
+ "summary": {
+  "categories": {
+   "Authentication and session": {
+    "cases": 22,
+    "passed": 22
+   },
+   "Authorization": {
+    "cases": 67,
+    "passed": 67
+   },
+   "Payload abuse": {
+    "cases": 18,
+    "passed": 16
+   },
+   "Identifier injection": {
+    "cases": 26,
+    "passed": 26
+   },
+   "Invitations and imports": {
+    "cases": 17,
+    "passed": 17
+   },
+   "Question-parser adversarial input": {
+    "cases": 20,
+    "passed": 20
+   }
+  },
+  "total_cases": 170,
+  "passed": 168,
+  "server_errors": [],
+  "worst_parser_ms": 97,
+  "memory": {
+   "baseline_mb": 71,
+   "peak_mb": 1441,
+   "after_mb": 867,
+   "codes": [
+    422,
+    422,
+    422,
+    422
+   ]
+  },
+  "zip_bomb": {
+   "compressed_kb": 398,
+   "uncompressed_mb": 400,
+   "peak_growth_mb": 11,
+   "seconds": 0.2,
+   "status": 400
+  }
+ }
+}

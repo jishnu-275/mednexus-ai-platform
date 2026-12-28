@@ -1,0 +1,40 @@
+\subsection{Sequence Diagram}
+
+The sequence diagram represents the interaction between the user, web interface, application backend, AI query-processing module, hospital database, and audit storage during a single data retrieval request. The user first submits a natural-language question through the interface. The backend validates the active session and request token, then looks up the permissions associated with the user's role. If the request is authorized, the backend forwards the question and the role-scoped schema context to the AI query-processing module.
+
+The AI module generates an SQL statement, which is returned to the backend for validation. Once the query passes the required checks and the role's column and row limits are applied, it is sent to the hospital database for read-only execution. The database returns the matching records, and the application formats the results for presentation. Relevant query history and audit information are recorded before the response is displayed to the user. If authentication, authorization, validation, or database execution fails, the process returns a controlled error instead of presenting an unverified result. Figure~\ref{fig:sequence-diagram} shows the sequence of interactions.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+    >=Stealth, font=\scriptsize,
+    actor/.style={draw, rounded corners=1pt, fill=gray!10, minimum width=1.9cm, minimum height=0.65cm, align=center, inner sep=2pt},
+    life/.style={dashed, gray!70},
+    msg/.style={->, thick},
+    ret/.style={->, thick, dashed},
+    lab/.style={above=1.5pt, fill=white, fill opacity=0.85, text opacity=1, inner sep=1pt, align=center}]
+  % participants and lifelines
+  \foreach \x/\name [count=\i from 0] in {0/User, 2.6/Interface, 5.2/Backend, 7.8/{AI Query\\Module}, 10.4/{Hospital\\Database}, 13.0/{Audit\\Storage}} {
+    \node[actor] (a\i) at (\x, 0) {\name};
+    \draw[life] (\x, -0.33) -- (\x, -10.3);
+  }
+  % messages, top to bottom
+  \draw[msg] (0, -1.3)   -- (2.6, -1.3)  node[lab, midway] {Submit natural-\\language question};
+  \draw[msg] (2.6, -2.3) -- (5.2, -2.3)  node[lab, midway] {Request, session\\and request token};
+  \draw[msg] (5.2, -3.1) -- (13.0, -3.1) node[lab, midway] {Verify session and role};
+  \draw[ret] (13.0, -3.9) -- (5.2, -3.9) node[lab, midway] {Role and permissions};
+  \draw[msg] (5.2, -4.9) -- (7.8, -4.9)  node[lab, midway] {Question and\\role-scoped schema};
+  \draw[ret] (7.8, -5.9) -- (5.2, -5.9)  node[lab, midway] {Generated\\SQL statement};
+  \draw[msg] (5.2, -6.9) -- (10.4, -6.9) node[lab, midway] {Validate, apply role limits,\\run read-only query};
+  \draw[ret] (10.4, -7.7) -- (5.2, -7.7) node[lab, midway] {Retrieved database records};
+  \draw[msg] (5.2, -8.5) -- (13.0, -8.5) node[lab, midway] {Record query history and audit event};
+  \draw[ret] (5.2, -9.4) -- (2.6, -9.4)  node[lab, midway] {Answer, table\\and chart};
+  \draw[ret] (2.6, -10.2) -- (0, -10.2)  node[lab, midway] {Display\\results};
+  % failure note
+  \node[draw, dashed, fill=white, align=center, inner sep=3pt, text width=7.4cm] at (7.8, -11.6)
+    {On authentication, authorization, validation, or execution failure, the backend returns a controlled error and records the relevant event.};
+\end{tikzpicture}}
+\caption{Sequence diagram of a MEDNEXUS AI data retrieval request}
+\label{fig:sequence-diagram}
+\end{figure}

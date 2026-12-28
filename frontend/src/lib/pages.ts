@@ -4,6 +4,7 @@ import {
   Activity, BarChart3, BedDouble, Briefcase, ClipboardList, Cog, Database, FileClock, FlaskConical, HeartPulse,
   Hammer, LayoutDashboard, MailPlus, MessageSquareText, NotebookPen, Package, Pill, Receipt, ScanLine,
   Settings, ShieldCheck, ShieldAlert, Stethoscope, Truck, Upload, Users, Wrench, CalendarClock, LineChart,
+  Bell, Siren, Share2, UserRound, UserCog, ConciergeBell, BookUser, CalendarDays, HeartHandshake,
   type LucideIcon,
 } from "lucide-react";
 import type { Role } from "../auth/AuthContext";
@@ -45,6 +46,19 @@ export const PAGE_DEFS: Record<string, PageDef> = {
   "ops.procurement": { path: "/procurement", icon: Truck, label: "Procurement", section: "workspace" },
   "ops.billing": { path: "/billing", icon: Receipt, label: "Billing & Insurance", section: "workspace" },
   "ops.workforce": { path: "/workforce", icon: Briefcase, label: "Workforce Overview", section: "workspace" },
+  // Clinical workflows
+  "admin.accounts": { path: "/admin/accounts", icon: UserCog, label: "Account Management", section: "admin" },
+  notifications: { path: "/notifications", icon: Bell, label: "Notifications", section: "account" },
+  "doctor.home": { path: "/doctor", icon: Stethoscope, label: "Clinical Dashboard", section: "workspace" },
+  "nurse.home": { path: "/nurse", icon: HeartHandshake, label: "Nursing Station", section: "workspace" },
+  "clinical.mypatients": { path: "/my-patients", icon: UserRound, label: "My Patients", section: "workspace" },
+  "clinical.emergency": { path: "/emergency", icon: Siren, label: "Emergency", section: "workspace" },
+  "clinical.referrals": { path: "/referrals", icon: Share2, label: "Referrals", section: "workspace" },
+  "doctor.schedule": { path: "/schedule", icon: CalendarDays, label: "My Schedule", section: "workspace" },
+  "reception.home": { path: "/reception", icon: ConciergeBell, label: "Reception Desk", section: "workspace" },
+  "reception.appointments": { path: "/reception/appointments", icon: CalendarClock, label: "Appointments", section: "workspace" },
+  "reception.directory": { path: "/directory", icon: BookUser, label: "Doctor Directory", section: "workspace" },
+  "portal.home": { path: "/my-health", icon: HeartPulse, label: "My Health Record", section: "workspace" },
 };
 
 // Role-specific names for shared pages (same component, different framing).

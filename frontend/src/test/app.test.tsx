@@ -42,10 +42,20 @@ function renderAt(path: string) {
 
 describe("authentication", () => {
   it("redirects unauthenticated users to sign in", async () => {
-    handler = () => ({ status: 401, body: { detail: "Not signed in" } });
+    handler = (url) => (url.includes("registration-info") ? { body: { mode: "open", default_role: "ANALYST", password_rules: [] } }
+      : { status: 401, body: { detail: "Not signed in" } });
     renderAt("/dashboard");
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Create an account" })).toHaveAttribute("href", "/register");
+    expect(await screen.findByRole("link", { name: "Create an account" })).toHaveAttribute("href", "/register");
+  });
+
+  it("hides public sign-up when the Super Admin creates all accounts", async () => {
+    handler = (url) => (url.includes("registration-info") ? { body: { mode: "disabled", default_role: "ANALYST", password_rules: [] } }
+      : { status: 401, body: { detail: "Not signed in" } });
+    renderAt("/login");
+    expect(await screen.findByText(/created by the hospital's Super Admin/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Create an account" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Register for the patient portal" })).toHaveAttribute("href", "/register-patient");
   });
 
   it("shows the server's error for invalid credentials", async () => {
@@ -131,10 +141,13 @@ const BASE: QueryResult = {
 };
 
 describe("query results", () => {
-  it("shows the answer, a chart with type selection, the table and hidden SQL", async () => {
+  it("shows the answer, a chart with type selection, the table and always-visible SQL", async () => {
     render(<ResultView result={BASE} showSqlDefault={false} canEditSql={false} onRunSql={() => {}} onClarify={() => {}} />);
     expect(screen.getByTestId("answer")).toHaveTextContent("Cleaning has the highest number of beds (64)");
-    expect(document.body.textContent).not.toMatch(/rule engine|local model|AI model|qwen|ollama/i);
+    expect(document.body.textContent).not.toMatch(/ollama|traceback/i);
+    // Bug 9: SQL is displayed with every result, without a Show/Hide toggle.
+    expect(screen.getByTestId("sql-code")).toHaveTextContent('SELECT "status", COUNT(*) FROM "beds" GROUP BY 1');
+    expect(screen.queryByRole("button", { name: "Show SQL" })).not.toBeInTheDocument();
     const picker = screen.getByLabelText("Chart") as HTMLSelectElement;
     const labels = [...picker.options].map((o) => o.textContent);
     expect(labels[0]).toMatch(/^Auto/);
@@ -144,9 +157,38 @@ describe("query results", () => {
     expect(picker.value).toBe("donut");
     await userEvent.click(screen.getByRole("tab", { name: "Table" }));
     expect(screen.getByRole("cell", { name: "Occupied" })).toBeInTheDocument();
-    expect(screen.queryByText(/SELECT/)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Show SQL" }));
-    expect(screen.getByText(/SELECT "status"/)).toBeInTheDocument();
+  });
+
+  it("shows interpretation, sort direction, stages and separate execution / verification status", () => {
+    render(<ResultView canEditSql={false} onRunSql={() => {}} onClarify={() => {}} result={{
+      ...BASE, intent: "sorting", mode: "rules", fallback_used: true, fallback_reason: "the local model is not running",
+      execution_status: "executed", validation_status: "passed",
+      plan: { tables: ["patients"], order_by: [{ column: "city", direction: "ASC" }, { column: "age", direction: "DESC" }] },
+      verification: { status: "verified", checks: [{ name: "sorting", status: "pass", detail: "ok" }] },
+      stages: [{ key: "executed", label: "Executed", status: "passed", detail: "" }, { key: "verified", label: "Semantically verified", status: "passed", detail: "" }],
+    }} />);
+    expect(screen.getByTestId("intent")).toHaveTextContent("sorting");
+    const terms = screen.getAllByTestId("sort-term").map((t) => t.textContent);
+    expect(terms).toEqual(["cityascending", "agedescending"]);
+    const badges = screen.getByTestId("status-badges").textContent;
+    expect(badges).toContain("Executed");
+    expect(badges).toContain("Verified");
+    expect(screen.getByTestId("exec-info")).toHaveTextContent(/Rule engine.*Fallback/);
+    expect(document.querySelector('[data-stage="verified"]')).toHaveAttribute("data-status", "passed");
+  });
+
+  it("never shows a success state for a query whose result failed verification", () => {
+    render(<ResultView canEditSql={false} onRunSql={() => {}} onClarify={() => {}} result={{
+      ...BASE, status: "error", rows: [], row_count: 0, answer: null, error_code: "verification_failed",
+      error_category: "nlp_interpretation", error: "The query ran, but its result does not match what was asked.",
+      hint: "Rephrase the question.", execution_status: "executed",
+      verification: { status: "failed", checks: [{ name: "sorting", status: "fail", detail: "asks for ascending but sorts descending" }] },
+    }} />);
+    expect(screen.getByTestId("status-badges")).toHaveTextContent("Failed");
+    expect(screen.queryByTestId("answer")).not.toBeInTheDocument();
+    expect(screen.getByText(/asks for ascending but sorts descending/)).toBeInTheDocument();
+    expect(screen.getByText(/What you can do/)).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("uses a KPI card for single values", () => {
@@ -172,6 +214,7 @@ describe("query results", () => {
       ...BASE, status: "cannot_answer", error_code: "restricted", error: "This question needs data from diagnoses.", rows: [], sql: null, answer: null }} />);
     expect(screen.getByText("Restricted data")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.getByTestId("no-sql")).toHaveTextContent("refused");
   });
 });
 

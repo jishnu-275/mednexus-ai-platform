@@ -246,6 +246,10 @@ ANALYSES: dict[str, Analysis] = {a.id: a for a in [
 ]}
 
 DASHBOARDS: dict[str, dict] = {
+    # The reception and patient roles have no analytics dashboard (no dashboard.view capability):
+    # their landing pages are the reception desk and the patient portal.
+    "RECEPTIONIST": {"title": "Reception Desk", "metrics": [], "charts": []},
+    "PATIENT": {"title": "My Health Record", "metrics": [], "charts": []},
     "ADMIN": {"title": "Administration Dashboard",
               "metrics": ["total_patients", "encounters_total", "bed_occupancy_pct", "invoices_outstanding"],
               "charts": ["encounters_monthly", "beds_by_status"]},

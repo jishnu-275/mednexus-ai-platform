@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.db.hospital import get_hospital
 from app.lib.ordering import sort_values
 from app.security.deps import client_ip, current_user, data_policy, deny, require
-from app.security.permissions import ROLE_LABELS, can_open_page
+from app.security.permissions import ROLE_LABELS, DataPolicy, can_open_page
 from app.services import audit
 from app.services.analytics import ANALYSES, METRICS, analysis_available, run_metric
 from app.services.workspaces import PAGE_DEFS, analyses_for_role, nav_for_role
@@ -40,7 +40,8 @@ def table_summary(h, policy, name: str) -> dict:
         rows = run_sql(h, f'SELECT COUNT(*) FROM "{name}"', policy, max_rows=1).rows[0][0]
     return {"name": name, "accessible": True, "row_count": rows,
             "restricted_columns": sorted(policy.denied_columns(name)),
-            "row_filtered": bool(policy.row_filter(name))}
+            "row_filtered": bool(policy.row_filter(name)),
+            "patient_scoped": name in getattr(policy, "extra_row_filters", {})}
 
 
 @router.get("/workspace/nav")
@@ -49,15 +50,18 @@ def nav(user: dict = Depends(current_user)):
 
 
 @router.get("/workspace/pages/{page_id}")
-def page(page_id: str, request: Request, user: dict = Depends(require("dashboard.view"))):
+def page(page_id: str, request: Request, user: dict = Depends(require("workspace.pages"))):
     p = PAGE_DEFS.get(page_id)
     if not p or not can_open_page(user["role"], page_id):
         deny(request, user, f"page:{page_id}", "This page is not part of your workspace.")
     h = _hospital()
     policy = data_policy(user)
+    from app.clinic.access import care_scoped
+    records_policy = care_scoped(DataPolicy(user["role"], user.get("analyst_subrole")), user, h.require())
     return {
         "id": p.id, "title": p.title, "description": p.description, "kind": p.kind,
-        "tables": [table_summary(h, policy, t) for t in p.tables],
+        # Record counts follow the same "my patients" scope as the records themselves.
+        "tables": [table_summary(h, records_policy, t) for t in p.tables],
         "metrics": [run_metric(h, policy, METRICS[m]) for m in p.metrics],
         "analyses": [{"id": a, "title": ANALYSES[a].title, "category": ANALYSES[a].category,
                       "available": analysis_available(policy, ANALYSES[a], h)} for a in p.analyses],
@@ -79,10 +83,23 @@ def _section(h, policy, title: str, sql: str, params: tuple) -> dict:
                 "rows": []}
 
 
+SCOPE_NOTE = ("Only patients in your care are listed: active assignments, your appointments, emergency cases "
+              "assigned to you or open in your department, and authorised referrals. Doctors can request audited "
+              "emergency access from the patient record.")
+
+
+def _scope_clause(ids: set[str], column: str) -> tuple[str, tuple]:
+    if not ids:
+        return "0", ()
+    return f"{column} IN ({','.join('?' * len(ids))})", tuple(sorted(ids))
+
+
 @router.get("/patients/search")
 def patient_search(q: str = Query("", max_length=60), user: dict = Depends(require("patients.chart"))):
+    from app.clinic.access import accessible_patient_ids
     h = _hospital()
     policy = data_policy(user)
+    scope_sql, scope_params = _scope_clause(accessible_patient_ids(user), "patient_id")
     cols = [c for c in ("patient_id", "first_name", "last_name", "date_of_birth", "sex_at_birth", "blood_group",
                         "city") if policy.can_read_column("patients", c)]
     term = q.strip()
@@ -94,25 +111,29 @@ def patient_search(q: str = Query("", max_length=60), user: dict = Depends(requi
             where += " OR (first_name || ' ' || last_name) LIKE ?"
             searchable.append("full")
         params = tuple(f"%{term}%" for _ in searchable)
+    where = f" WHERE ({where[7:]}) AND {scope_sql}" if where else f" WHERE {scope_sql}"
     sql = f'SELECT {", ".join(chr(34) + c + chr(34) for c in cols)} FROM patients{where} ORDER BY patient_id LIMIT 25'
-    r = run_sql(h, sql, policy, params=params, max_rows=25)
-    return {"columns": r.columns, "rows": r.rows}
+    r = run_sql(h, sql, policy, params=params + scope_params, max_rows=25)
+    return {"columns": r.columns, "rows": r.rows, "scope": SCOPE_NOTE}
 
 
 @router.get("/patients/inpatients")
 def inpatients(request: Request, user: dict = Depends(require("patients.chart"))):
     if not (can_open_page(user["role"], "care.inpatients") or can_open_page(user["role"], "clinical.patients")):
         deny(request, user, "patients:inpatients")
+    from app.clinic.access import accessible_patient_ids
     h = _hospital()
     policy = data_policy(user)
+    scope_sql, scope_params = _scope_clause(accessible_patient_ids(user), "a.patient_id")
     sql = ("SELECT a.admission_id, a.patient_id, p.first_name, p.last_name, a.admission_type, "
            "a.admission_datetime, a.discharge_datetime AS planned_discharge, w.ward_name, w.ward_type, b.bed_number "
            "FROM admissions a JOIN patients p ON p.patient_id = a.patient_id "
            "LEFT JOIN wards w ON w.ward_id = a.ward_id LEFT JOIN beds b ON b.bed_id = a.bed_id "
            "WHERE a.admission_datetime <= datetime('now') AND a.discharge_datetime > datetime('now') "
-           "ORDER BY a.admission_datetime")
-    r = run_sql(h, sql, policy, max_rows=500)
-    return {"columns": r.columns, "rows": r.rows, "as_of": run_sql(h, "SELECT datetime('now')", policy).rows[0][0]}
+           f"AND {scope_sql} ORDER BY a.admission_datetime")
+    r = run_sql(h, sql, policy, params=scope_params, max_rows=500)
+    return {"columns": r.columns, "rows": r.rows, "as_of": run_sql(h, "SELECT datetime('now')", policy).rows[0][0],
+            "scope": SCOPE_NOTE}
 
 
 @router.get("/patients/{patient_id}/chart")
@@ -120,6 +141,8 @@ def patient_chart(patient_id: str, request: Request, user: dict = Depends(requir
     pid = patient_id.strip().upper()
     if not PATIENT_ID_RE.match(pid):
         raise HTTPException(400, "Invalid patient ID.")
+    from app.clinic.access import CONTACT_FIELDS, IDENTITY_ONLY, NON_CLINICAL, allowed_categories, visible_categories
+    cats, basis = allowed_categories(user, pid)
     h = _hospital()
     policy = data_policy(user)
     demo_cols = [c.name for c in h.require().get("patients").columns if policy.can_read_column("patients", c.name)]
@@ -127,6 +150,10 @@ def patient_chart(patient_id: str, request: Request, user: dict = Depends(requir
                       "WHERE patient_id = ?", policy, params=(pid,), max_rows=1)
     if not demo.rows:
         raise HTTPException(404, "Patient not found.")
+    if not cats - NON_CLINICAL:
+        deny(request, user, f"patient:{pid}", "This patient is not in your care. Charts open for your assigned "
+                                              "patients, appointments, emergency cases and authorised referrals; "
+                                              "doctors can request audited emergency access from the patient record.")
     p = (pid,)
     sections = [
         _section(h, policy, "Allergies", "SELECT substance, reaction, severity, status FROM allergies "
@@ -160,9 +187,20 @@ def patient_chart(patient_id: str, request: Request, user: dict = Depends(requir
         _section(h, policy, "Clinical notes", "SELECT note_datetime, note_type, note_text FROM clinical_notes "
                  "WHERE patient_id = ? ORDER BY note_datetime DESC LIMIT 15", p),
     ]
+    # A referral share covers only the categories it names; other sections are withheld.
+    category = {"Allergies": "allergies", "Admissions": "history", "Encounters": "history", "Diagnoses": "history",
+                "Recent vital signs": "vitals", "Laboratory results": "labs", "Prescriptions": "medications",
+                "Imaging": "radiology", "Clinical notes": "notes"}
+    for s in sections:
+        if category.get(s["title"]) not in cats:
+            s.update(status="restricted", columns=[], rows=[], message="Not shared with you for this patient.")
     # Access to an identified record is itself audit-worthy (patient ID only — no clinical content).
-    audit.record("PATIENT_CHART_VIEW", "success", user=user, ip=client_ip(request), target=f"patient:{pid}")
-    return {"patient": dict(zip(demo.columns, demo.rows[0])), "sections": sections}
+    audit.record("PATIENT_CHART_VIEW", "success", user=user, ip=client_ip(request), target=f"patient:{pid}",
+                 details={"basis": basis, "categories": visible_categories(cats)})
+    patient = dict(zip(demo.columns, demo.rows[0]))
+    if IDENTITY_ONLY in cats:  # contact details were not part of the share
+        patient = {k: (None if k in CONTACT_FIELDS else v) for k, v in patient.items()}
+    return {"patient": patient, "sections": sections, "access_basis": basis}
 
 
 # ----------------------------------------------------------------------- lab results by test and flag

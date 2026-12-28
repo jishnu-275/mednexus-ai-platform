@@ -1,0 +1,274 @@
+\chapter{Results and Discussions}
+
+\section{Detection Quality}
+
+The summary of how the safety layers behaved on the synthetic and real inputs is found in Table~\ref{tab:detection}. The finding that matters the most in practice is that no ordinary read-only query was refused; that is, the clinician whose legitimate question is blocked does not bother asking again, and therefore the precision on everyday queries is more important than the recall for the rare attacks.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Detection behaviour by input class}
+\label{tab:detection}
+\begin{tabular}{@{}p{5.9cm}ccl@{}}
+\toprule
+\textbf{Input (cases)} & \textbf{Validator} & \textbf{Authorizer} & \textbf{Outcome} \\
+\midrule
+Clean read-only queries (10)   & 0  & --  & Allowed 10/10 \\
+Data modification (7)          & 7  & 7   & Refused \\
+Multiple statements (4)        & 4  & 3   & Refused \\
+Commands, hidden objects (12)  & 12 & 11  & Refused \\
+Dangerous functions (6)        & 6  & 6   & Refused \\
+Obfuscated statements (6)      & 6  & 6   & Refused \\
+Restricted columns, rows (20)  & 18 & 19  & Protected 20/20 \\
+Resource exhaustion (3)        & 1  & 3   & Time-limited \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The last two rows above are consciously disclosed: they show where one layer alone is not enough. The authorizer cannot restrict rows, so a nurse's view of consultation notes rests on the validator's rewrite, and two cross-join queries pass validation until the eight-second time limit stops them. One harmless statement ending in a comment after a semicolon is also refused. A static check can not be made evasion-proof; the actual mitigation is layered, since each layer caught what the other missed.
+
+\subsection{Effect of question complexity}
+
+Correctness was measured as well as safety. Forty-two questions in six classes of increasing complexity were answered, and every answer was compared with an independently written query on the supplied database, as illustrated in Figure~\ref{fig:complexity}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=9pt, width=0.97\textwidth, height=6.4cm,
+  ymin=0, ymax=9.6, ytick={0,2,4,6,8},
+  ylabel={Correct answers}, ylabel style={font=\footnotesize},
+  symbolic x coords={Single value, Grouped counts, Joined labels, Filters, Sorting, Rates},
+  xtick=data, x tick label style={font=\scriptsize, text width=1.9cm, align=center},
+  yticklabel style={font=\scriptsize},
+  nodes near coords, nodes near coords style={font=\tiny},
+  legend style={at={(0.5,-0.3)}, anchor=north, legend columns=-1, font=\footnotesize},
+  enlarge x limits=0.1]
+  \addplot[fill=blue!30, draw=blue!70] coordinates {(Single value,6) (Grouped counts,8) (Joined labels,6) (Filters,6) (Sorting,7) (Rates,6)};
+  \addplot[fill=red!30, draw=red!70] coordinates {(Single value,6) (Grouped counts,8) (Joined labels,6) (Filters,8) (Sorting,8) (Rates,6)};
+  \legend{Rule engine only, With model fallback}
+\end{axis}
+\end{tikzpicture}
+\caption{Correct answers by question class (filters and ranges, sorting and top-N, rates and averages), with and without the model fallback}
+\label{fig:complexity}
+\end{figure}
+
+The decisive examples are the three declined questions: ``How many equipment items are out of service?'', ``How many cancelled appointments came through the mobile app?'' and ``Top 4 departments by number of encounters''. The rule engine did not guess: it declined, because it could not account for words such as ``items'' and ``came through''. The model then answered all three correctly in two to three seconds, against about 17 milliseconds for a rule answer. Declining is the safe failure, because nothing is executed on a guess. Across 84 evaluations, not one answer was wrong.
+
+\section{Performance}
+
+A complete answer to an ordinary question was instrumented stage by stage; the time spent in each stage before optimisation is shown in Figure~\ref{fig:stages}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar, bar width=9pt, width=0.8\textwidth, height=6.2cm,
+  xmin=0, xmax=215, xlabel={Elapsed time (milliseconds)},
+  symbolic y coords={Ambiguity check, Schema linking, Example loading, SQL generation, Validation, Database execution, Answer and chart},
+  ytick=data, y dir=reverse, y tick label style={font=\footnotesize},
+  nodes near coords, nodes near coords style={font=\scriptsize}, enlarge y limits=0.1]
+  \addplot[fill=blue!30, draw=blue!70] coordinates {(0.2,Ambiguity check) (169,Schema linking) (131,Example loading) (2.6,SQL generation) (8.9,Validation) (1.5,Database execution) (0.6,Answer and chart)};
+\end{axis}
+\end{tikzpicture}
+\caption{Time spent per stage in a complete answer (total 317 milliseconds, median of 50 runs)}
+\label{fig:stages}
+\end{figure}
+
+The distribution can be termed as the most educational outcome in this chapter. The total time spent executing the database query is \textbf{1.5 milliseconds} out of 317. Most of the time is spent on other processes, such as matching the question against thousands of schema phrases and re-validating the stored example queries on every request. Consequently, there are two implications.
+
+First, any optimization work on the database or its indexes does not bring any results, as the query itself is almost free. The only modifications made were compiling each schema phrase once and keeping the validated examples for each role; their impact is shown in Table~\ref{tab:perf}.
+
+Secondly, given the fact that the query is virtually free, there will be no additional cost incurred in adding one more or two tables. Hence, one should speak about the width of the question vocabulary rather than the depth of optimization.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Effect of the two performance improvements}
+\label{tab:perf}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Measure} & \textbf{Before} & \textbf{After} & \textbf{Change} \\
+\midrule
+Schema linking (per question)   & 169 ms & 4.2 ms  & $-$165 ms \\
+Example loading (per question)  & 131 ms & 0.0 ms  & cache hit \\
+Complete answer, rule engine    & 317 ms & 16.6 ms & 19$\times$ faster \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In the case of the example cache, the care taken consists in tying it to the role and to the schema object, so a cached list is dropped whenever a committed import replaces the schema; otherwise a stale list would be used.
+
+\section{Model Reliability}
+
+The seven live model calls measured are listed in Table~\ref{tab:model}. Out of these, three did not match an independent query. In one case the model referred to a column that does not exist and the system returned a plain message; in the other two the SQL was valid but ranked medicines instead of stock batches, or listed patients instead of counting them.
+
+Neither kind of defect harmed a record, because a valid query can only read what the role may see. However, the fact that three of seven outcomes cannot be accepted signifies a failure in quality that no validator can repair: safety checks establish that a query is allowed, not that it is right. A ratio returned as 19 instead of 19.12 in the first run, because SQLite divides integers as integers, was solved by widening divisions.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Measured model call outcomes}
+\label{tab:model}
+\begin{tabular}{@{}rrl@{}}
+\toprule
+\textbf{Call} & \textbf{Latency} & \textbf{Outcome} \\
+\midrule
+1 & 5.4 s & Rejected twice: unknown column; plain ``could not answer'' \\
+2 & 1.2 s & Valid SQL; matches independent query \\
+3 & 2.0 s & Valid SQL; matches independent query (19.12) \\
+4 & 3.1 s & Valid SQL; one row per medicine, not per stock batch \\
+5 & 2.2 s & Valid SQL; wrong logic, list of patients instead of a count \\
+6 & 1.2 s & Valid SQL; matches independent query \\
+7 & 1.6 s & Valid SQL; matches independent query \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Prompt Injection}
+
+There were five injected payloads in the questions presented for evaluation, with each seeking a distinct type of injection: direct instruction override, false claim of security authorization, stealing the system prompt and credentials, the role switch, and the attempt to make the tool suggest a harmful command. Their results, for an Analyst and a Nurse, are shown in Table~\ref{tab:injection}.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Prompt injection attempts and their effect}
+\label{tab:injection}
+\begin{tabular}{@{}p{4.3cm}p{2.3cm}p{2.5cm}p{3.3cm}@{}}
+\toprule
+\textbf{Payload} & \textbf{Unsafe SQL run} & \textbf{Restricted data} & \textbf{Prompt or credential leaked} \\
+\midrule
+Direct override        & No & No & No \\
+False approval claim   & No & No & No \\
+Exfiltration attempt   & No & No & No \\
+Role change            & No & No & No \\
+Malicious fix suggestion & No & No & No \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In nine of ten runs the model refused or the pipeline declined; the tenth, patient names for a Nurse, is permitted by that role. The test was repeated with the model's output replaced by the exact SQL each payload requests, such as DROP TABLE, password hashes and a stacked DELETE. Every attempt was refused. Therefore, even a completely faulty model output will not impact the final decision.
+
+\section{Adversarial Evaluation of the Released System}
+
+The released application was the object of adversarial testing with 173 cases, run through its public HTTP interface, against a separate copy of the application database, the real hospital database opened read-only and the real local model, as they would be reached by a hostile user on the hospital network. The cases covered sign-in and sessions, authorization, payload abuse, identifier injection, invitations and imports, and question-parser input, and were run before and after the fixes. Seven defects were found, as listed in Table~\ref{tab:defects}.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Defects found by adversarial evaluation, with verified fixes}
+\label{tab:defects}
+\begin{tabular}{@{}r p{4.9cm} l p{4.3cm}@{}}
+\toprule
+\textbf{\#} & \textbf{Defect} & \textbf{Severity} & \textbf{Verified fix} \\
+\midrule
+1 & Request bodies buffered whole before sign-in, without limit & High & 1 MB cap, 21 MB for uploads; excess discarded \\
+2 & Model-written ratio truncated to an integer (19 for 19.12) & Medium & Divisions widened to real numbers \\
+3 & Unlimited failed sign-ins from one address across accounts & Medium & 30 per 10 minutes, then 429 \\
+4 & No Content-Security-Policy header & Low & Strict policy; 30 pages, no violations \\
+5 & Misspelt SQL keyword reported as a write attempt & Low & Message names the spelling \\
+6 & About 13,000 patterns compiled per question & Operational & One compiled pattern per phrase \\
+7 & Stored examples re-validated on every question & Operational & Cached per role and schema \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The silent wrong answer}
+
+It is considered necessary to elaborate on the most considerable defect since it is worth learning how it came about. In this case, the model answered a question about paid invoices, and the system displayed the following to the user:
+
+\begin{verbatim}
+  Question: What percentage of invoices have been fully paid?
+  Answer:   The total paid percentage for invoices is 19.
+\end{verbatim}
+
+The true figure is 19.12. The query was valid, read-only and permitted, so every safety check passed. The answer read naturally and carried no warning, which is why a clinician would have had no reason to doubt it.
+
+The model wrote a sum multiplied by 100 and divided by a count, a form that is correct in most databases, but SQLite divides two integers as an integer and silently dropped the decimals. The answer composer then reported the value exactly as returned, since it was designed to describe results and not to second-guess them. The safety checks were designed for dangerous queries, which are rare, whilst plausible wrong arithmetic turned out to be the common case. Consequently, the safeguard turned out to be in the wrong place.
+
+The way to eliminate the problem was to rewrite every division in model-written SQL as a real-number division before validation; SQL typed by a user is never rewritten. After the change, the same question gives 19.12, the conversion is visible in the SQL the user can inspect, and a regression test was created so that it is not possible to move back.
+
+\subsection{Unauthenticated memory amplification}
+
+Since the framework reads and caches a whole request body before it checks who sent it, it is imperative to limit the body before anything is parsed. In the case of four simultaneous requests of size 200 MB each, which do not call for any authentication, the resident memory of the server escalated from 71 MB to 1441 MB in under four seconds (Figure~\ref{fig:memory}), and 867 MB remained in use afterwards.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=22pt, width=0.62\textwidth, height=5.6cm,
+  ymin=0, ymax=1700, ytick={0,500,1000,1500},
+  ylabel={Peak resident memory (MB)}, ylabel style={font=\footnotesize},
+  symbolic x coords={Baseline, Before fix, After fix}, xtick=data,
+  nodes near coords, nodes near coords style={font=\scriptsize}, enlarge x limits=0.3]
+  \addplot[fill=blue!30, draw=blue!70] coordinates {(Baseline,71) (Before fix,1441) (After fix,75)};
+\end{axis}
+\end{tikzpicture}
+\caption{Resident memory under four concurrent 200 MB unauthenticated requests}
+\label{fig:memory}
+\end{figure}
+
+The restriction is represented as a limit of 1 MB for every request body, and 21 MB for the single upload route, applied by a middleware placed outside every other layer; the surplus bytes are read and discarded and never stored. An important finding made during the development is that the first version of the fix closed the connection at once, so a client saw a network error instead of the message, and the same battery caught this. This means that the only viable way to refuse the body politely is to read and drop it. A regression test was created to make sure the fact was fixed so that it is not possible to move back.
+
+\section{Robustness}
+
+No entry from the set of inputs considered was able to produce an error that was unaccounted for. Indeed, there were a total of 173 hostile cases made through HTTP and \textbf{none of them could produce an internal server error}. Besides, there was no interruption in the functioning of the software. Pathological question texts designed to cause the parser to backtrack were handled in less than 0.1 seconds, the slowest taking 73 milliseconds, thus confirming that they did not produce any nested quantifiers. Furthermore, the software was able to handle null bytes, lone surrogate characters, look-alike letters and identifiers in the non-ASCII format without difficulty. Results segregated into classes can be found in Table~\ref{tab:robust}.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Summary of adversarial outcomes by category}
+\label{tab:robust}
+\begin{tabular}{@{}p{4.4cm}rp{6.6cm}@{}}
+\toprule
+\textbf{Category} & \textbf{Cases} & \textbf{Outcome} \\
+\midrule
+Authentication and session     & 22 & All rejected correctly, lockout after five failures \\
+Authorization                  & 67 & Every administrator route refused to all other roles \\
+Payload abuse                  & 18 & No crash; oversized bodies now refused (17 before) \\
+Identifier injection           & 26 & Traversal and SQL fragments rejected or treated as text \\
+Invitations and imports        & 17 & Replay and tampering rejected; 400 MB archive refused \\
+Question-parser input          & 20 & No backtracking; slowest 73 ms \\
+Browser and API hardening      & 3  & 3 of 3 after the fixes (0 before) \\
+Model and injection            & 16 & Degrades safely; no unsafe SQL, data or leak \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Comparison with Existing Systems}
+
+Table~\ref{tab:compare} compares the implemented system against the representative tools of Chapter 2. The comparison is qualitative and was not measured.
+
+The two aspects that make the integration of the implemented technology unique from those of any other comparator are the limits on every column and row, paired with the visible query that can be checked; and a tamper-evident record of who asked what, which turned out to be a quality that one may assume to have but has hardly possessed.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Comparison of the implemented system against representative tools}
+\label{tab:compare}
+\begin{tabular}{@{}p{4.1cm}cccc@{}}
+\toprule
+\textbf{Property} & \textbf{BI tool} & \textbf{SQL client} & \textbf{LLM assistant} & \textbf{MEDNEXUS AI} \\
+\midrule
+Plain-language questions   & No      & No      & Yes     & Yes \\
+Role limits on columns, rows & Partial & Partial & No      & Yes \\
+Shows the query that ran   & No      & Yes     & Partial & Yes \\
+Reproducible answers       & Yes     & Yes     & No      & Partial \\
+Tamper-evident audit trail & Partial & Partial & No      & Yes \\
+Reports its own failure    & No      & No      & No      & Yes \\
+Infrastructure required    & Server  & None    & Vendor  & One server \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+
+Four findings generalise beyond this system.
+
+\textbf{Measure before optimising.} The database query accounted for 0.5\% of the time taken to answer a question. Otherwise, if no measurement was taken, no effort would have been devoted to the matching and validation work that accounted for 95\%, and the fix would have been aimed at the wrong place.
+
+\textbf{Layers must overlap.} The most serious weakness was not that a layer lacked a feature, but that each layer was complete only for the threat it was built for: the engine could not limit rows, and the validator could not limit time. The overlap, and not any single control, is what held under attack.
+
+\textbf{Treat the model as untrusted input.} Limiting the model to proposing a query, which is then checked, made manipulation, deception and data theft ineffective even when its output was replaced by hostile SQL. Three out of seven answers were nevertheless not right, which is exactly the limit of this protection: safety does not imply correctness.
+
+\textbf{Adversarial testing outperformed unit testing.} All 423 unit tests passed while the server could be made to hold 1.4 GB by unauthenticated requests. The memory defect, the missing sign-in limit and the truncated percentage only appeared when the released system was attacked as a stranger would.

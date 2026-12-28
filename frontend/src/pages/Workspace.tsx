@@ -1,6 +1,7 @@
 // Role workspace pages. The server decides which pages a role may open and what each contains
 // (GET /api/workspace/pages/:id); every table, metric and analysis is executed under the
 // caller's data policy. This file renders that definition, reusing shared components.
+import { Link } from "react-router-dom";
 import { BedDouble, Search, Stethoscope, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api/client";
@@ -107,7 +108,9 @@ export function PatientChart({ patientId, onClose }: { patientId: string; onClos
     <Card title={<span className="flex items-center gap-2"><Stethoscope className="h-4 w-4 text-brand" />{name}</span>}
       subtitle={p ? Object.entries(p).filter(([k]) => !["first_name", "last_name", "synthetic_record"].includes(k))
         .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v ?? "—"}`).join(" · ") : undefined}
-      actions={<Button variant="ghost" size="sm" icon={X} onClick={onClose} aria-label="Close patient chart">Close</Button>}>
+      actions={<>
+        <Link to={`/patient-record?id=${patientId}`} className="text-sm text-brand hover:underline">Full record &amp; timeline</Link>
+        <Button variant="ghost" size="sm" icon={X} onClick={onClose} aria-label="Close patient chart">Close</Button></>}>
       {loading && <Spinner label="Loading patient chart…" />}
       {error && <Alert tone="bad">{error.message}</Alert>}
       {data && (
@@ -136,14 +139,14 @@ export function PatientRecordsPage() {
   const results = useApi<{ columns: string[]; rows: unknown[][] }>(`/api/patients/search?q=${encodeURIComponent(term)}`);
   return (
     <PageShell page="clinical.patients">
-      <Card title="Find a patient" subtitle="Search by patient ID or name, then open the consolidated chart.">
+      <Card title="Find one of my patients" subtitle="Search by patient ID or name, then open the consolidated chart. Only patients in your care are listed (assignments, appointments, emergency cases, authorised referrals).">
         <div className="relative mb-3 max-w-md">
           <label htmlFor="patient-search" className="sr-only">Search patients</label>
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-muted" aria-hidden />
           <input id="patient-search" className="input pl-9" placeholder="e.g. PAT00012 or Patel" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         {results.error && <Alert tone="bad">{results.error.message}</Alert>}
-        {results.data && (results.data.rows.length === 0 ? <p className="text-sm text-ink-muted">No patients match.</p> : (
+        {results.data && (results.data.rows.length === 0 ? <p className="text-sm text-ink-muted">No patients in your care match.</p> : (
           <div className="overflow-x-auto rounded-lg border border-line">
             <table className="min-w-full text-sm">
               <thead><tr>{results.data.columns.map((c) => <th key={c} className="th">{c}</th>)}<th className="th" /></tr></thead>
@@ -174,7 +177,7 @@ export function InpatientsPage() {
   return (
     <PageShell page="care.inpatients">
       <Card title={<span className="flex items-center gap-2"><BedDouble className="h-4 w-4 text-brand" />Current inpatients</span>}
-        subtitle={data ? `As of ${formatDateTime(data.as_of)} (admitted and not yet discharged)` : undefined}>
+        subtitle={data ? `As of ${formatDateTime(data.as_of)} — your patients who are admitted and not yet discharged` : undefined}>
         {error && <Alert tone="bad">{error}</Alert>}
         {!data && !error && <Spinner />}
         {data && (data.rows.length === 0 ? <EmptyState title="No current inpatients" /> : (

@@ -1,6 +1,46 @@
 import { describe, expect, it } from "vitest";
+import { categoryAxis } from "../components/viz";
 import { sortOptions, sortValues } from "../lib/options";
+import { sqlLines, tokenizeSql } from "../lib/sql";
 import { analyze, boxStats, histogram, pivot } from "../lib/viz";
+import { availableMetrics, measureColumns } from "../pages/Analytics";
+
+describe("SQL panel", () => {
+  it("highlights keywords, strings and numbers and keeps line structure", () => {
+    const toks = tokenizeSql("SELECT name FROM t WHERE x = 'a''b' AND n >= 10");
+    expect(toks.filter((t) => t.kind === "keyword").map((t) => t.text)).toEqual(["SELECT", "FROM", "WHERE", "AND"]);
+    expect(toks.find((t) => t.kind === "string")?.text).toBe("'a''b'");
+    expect(toks.find((t) => t.kind === "number")?.text).toBe("10");
+    expect(sqlLines("SELECT 1\nFROM t\nLIMIT 5")).toHaveLength(3);
+    expect(tokenizeSql('SELECT "order" FROM x').map((t) => t.text).join("")).toBe('SELECT "order" FROM x');
+  });
+});
+
+describe("chart labels (Bug 7)", () => {
+  it("keeps short labels horizontal and angles long or numerous ones with reserved space", () => {
+    expect(categoryAxis(["A", "B", "C"]).angle).toBe(0);
+    const long = categoryAxis(Array.from({ length: 12 }, (_, i) => `General Medicine ${i}`));
+    expect(long.angle).toBeLessThan(0);
+    expect(long.height).toBeGreaterThan(30);
+    expect(long.anchor).toBe("end");
+  });
+});
+
+describe("custom chart builder (Bug 6)", () => {
+  const col = (name: string, type: string, is_date = false) => ({ name, type, is_date, references: null, values: null });
+  it("offers only metrics that have a valid measure", () => {
+    const noNumbers = { name: "encounters", columns: [col("encounter_id", "TEXT"), col("arrival_datetime", "TEXT", true), col("status", "TEXT")] };
+    expect(availableMetrics(noNumbers).map((m) => m.value)).toEqual(["count", "count_distinct", "min", "max"]);
+    expect(measureColumns("max", noNumbers.columns).map((c) => c.name)).toEqual(["arrival_datetime"]);
+    const withNumbers = { name: "admissions", columns: [col("admission_id", "TEXT"), col("length_of_stay_days", "INTEGER")] };
+    expect(availableMetrics(withNumbers).map((m) => m.value)).toEqual(["count", "count_distinct", "avg", "sum", "min", "max"]);
+    expect(measureColumns("avg", withNumbers.columns).map((c) => c.name)).toEqual(["length_of_stay_days"]);
+  });
+  it("uses the server's per-table metric list when present", () => {
+    const t = { name: "beds", columns: [col("status", "TEXT")], metrics: ["count", "count_distinct"] };
+    expect(availableMetrics(t).map((m) => m.value)).toEqual(["count", "count_distinct"]);
+  });
+});
 
 describe("dropdown ordering", () => {
   it("sorts text A-Z, case-insensitively, trimmed and de-duplicated", () => {

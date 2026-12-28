@@ -52,18 +52,32 @@ def lookup_session(token: str) -> dict | None:
         row = conn.execute(
             "SELECT s.id AS session_id, s.csrf_token, s.expires_at, u.id, u.email, u.full_name, u.role,"
             " u.is_active, u.must_change_password, u.created_at, u.last_login_at, u.employee_id, u.department,"
-            " u.designation"
+            " u.designation, u.username, u.phone, u.analyst_subrole, u.suspended, u.patient_id,"
+            " s.operator_id, s.operator_verified_at"
             " FROM sessions s JOIN users u ON u.id = s.user_id"
             " WHERE s.token_hash = ? AND s.revoked = 0",
             (hash_token(token),),
         ).fetchone()
         if not row:
             return None
-        if row["expires_at"] < _iso(_now()) or not row["is_active"]:
+        if row["expires_at"] < _iso(_now()) or not row["is_active"] or row["suspended"]:
             conn.execute("UPDATE sessions SET revoked = 1 WHERE id = ?", (row["session_id"],))
             return None
         conn.execute("UPDATE sessions SET last_seen_at = ? WHERE id = ?", (_iso(_now()), row["session_id"]))
         return dict(row)
+
+
+def set_session_operator(session_id: int, operator_id: int | None) -> None:
+    with get_appdb().session() as conn:
+        conn.execute("UPDATE sessions SET operator_id = ?, operator_verified_at = ? WHERE id = ?",
+                     (operator_id, _iso(_now()) if operator_id else None, session_id))
+
+
+def list_user_sessions(user_id: int) -> list[dict]:
+    with get_appdb().session() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT id, created_at, last_seen_at, expires_at, ip, user_agent FROM sessions "
+            "WHERE user_id = ? AND revoked = 0 AND expires_at > ? ORDER BY last_seen_at DESC", (user_id, _iso(_now())))]
 
 
 def revoke_session(token: str) -> None:

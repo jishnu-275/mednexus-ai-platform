@@ -42,6 +42,9 @@ def _group_of(table: str) -> str:
 
 
 def _readable_table(h, request: Request, user: dict, name: str):
+    if data_policy(user).aggregate_only:
+        deny(request, user, f"table:{name}", "Research access is aggregated only: row-level records are not "
+                                              "available. Use Query Studio for counts and breakdowns.")
     t = h.require().get(name)
     if t is None:
         raise HTTPException(404, "Table not found.")
@@ -72,10 +75,16 @@ def tables(user: dict = Depends(require("explorer.browse"))):
     return {"tables": sorted(out, key=lambda x: (x["group"].lower(), x["name"].lower())), "hidden_table_count": hidden}
 
 
+def _records_policy(h, user: dict):
+    """Row-level records: doctors and nurses only see rows of patients in their care."""
+    from app.clinic.access import care_scoped
+    return care_scoped(data_policy(user), user, h.require())
+
+
 @router.get("/tables/{name}")
 def table_detail(name: str, request: Request, user: dict = Depends(require("records.view"))):
     h = _hospital()
-    policy = data_policy(user)
+    policy = _records_policy(h, user)
     t = _readable_table(h, request, user, name)
     filtered = bool(policy.row_filter(t.name))
     cols = []
@@ -99,7 +108,8 @@ def table_detail(name: str, request: Request, user: dict = Depends(require("reco
     return {"name": t.name, "group": _group_of(t.name), "row_count": _row_count(h, policy, t),
             "primary_key": t.primary_key if policy.can_read_column(t.name, t.primary_key or "") else None,
             "columns": cols, "hidden_column_count": len(policy.denied_columns(t.name)),
-            "row_filtered": filtered, "referenced_by": incoming}
+            "row_filtered": filtered, "referenced_by": incoming,
+            "patient_scoped": t.name in policy.extra_row_filters}
 
 
 @router.get("/tables/{name}/rows")
@@ -109,7 +119,7 @@ def table_rows(name: str, request: Request, user: dict = Depends(require("record
                search: str | None = Query(None, max_length=100),
                filter_column: str | None = None, filter_op: str = "eq", filter_value: str | None = None):
     h = _hospital()
-    policy = data_policy(user)
+    policy = _records_policy(h, user)
     t = _readable_table(h, request, user, name)
     visible = [c for c in t.columns if policy.can_read_column(t.name, c.name)]
     names = {c.name for c in visible}
@@ -148,7 +158,8 @@ def table_rows(name: str, request: Request, user: dict = Depends(require("record
     except (SQLValidationError, QueryExecutionError) as e:
         raise HTTPException(400, str(e)) from e
     return {"columns": res.columns, "rows": res.rows, "total": total, "page": page, "page_size": page_size,
-            "hidden_column_count": len(policy.denied_columns(t.name))}
+            "hidden_column_count": len(policy.denied_columns(t.name)),
+            "patient_scoped": t.name in policy.extra_row_filters}
 
 
 @router.get("/relationships")

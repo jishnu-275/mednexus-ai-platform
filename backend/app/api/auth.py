@@ -8,7 +8,9 @@ from pydantic import BaseModel, Field
 from app.config import get_settings
 from app.security.deps import client_ip, current_user
 from app.security.passwords import DUMMY_HASH, MIN_LENGTH, verify_password
-from app.security.permissions import PAGES, POLICIES, ROLE_LABELS, SELF_REGISTRATION_ROLE, capabilities_for
+from app.security.permissions import (ANALYST_SUBROLES, HOME_PAGE, PAGES, ROLE_LABELS, SELF_REGISTRATION_ROLE,
+                                      capabilities_for, policy_for)
+from app.security.ratelimit import login_failure_limiter
 from app.security.sessions import create_session, revoke_session, revoke_user_sessions, throttle
 from app.services import app_settings, audit, users
 from app.services.users import UserError
@@ -39,12 +41,14 @@ class ChangePasswordIn(BaseModel):
 def user_payload(user: dict, csrf: str | None = None) -> dict:
     """Everything the frontend needs to render the workspace — decided server-side from the
     role stored in the application database, never from anything the client sends."""
-    policy = POLICIES[user["role"]]
+    policy = policy_for(user["role"], user.get("analyst_subrole"))
+    sub = user.get("analyst_subrole")
     return {
         "user": {**{k: user.get(k) for k in ("id", "email", "full_name", "role", "is_active", "must_change_password",
                                               "created_at", "last_login_at", "employee_id", "department",
-                                              "designation")},
-                 "role_label": ROLE_LABELS[user["role"]]},
+                                              "designation", "username", "phone", "analyst_subrole", "patient_id")},
+                 "role_label": ANALYST_SUBROLES[sub] if user["role"] == "ANALYST" and sub else ROLE_LABELS[user["role"]]},
+        "home": HOME_PAGE.get(user["role"], "dashboard"),
         "csrf_token": csrf,
         "capabilities": capabilities_for(user["role"]),
         "pages": PAGES[user["role"]],
@@ -97,6 +101,44 @@ def register(body: RegisterIn, request: Request):
                                      "is_active": bool(user["is_active"])}}
 
 
+class PatientRegisterIn(BaseModel):
+    first_name: str = Field(max_length=60)
+    last_name: str = Field(max_length=60)
+    date_of_birth: str = Field(max_length=10)
+    phone: str | None = Field(default=None, max_length=30)
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=256)
+    confirm_password: str = Field(max_length=256)
+    claimed_patient_id: str | None = Field(default=None, max_length=40)
+
+
+@router.post("/register-patient", status_code=201)
+def register_patient(body: PatientRegisterIn, request: Request):
+    """Patient portal self-registration. The account stays inactive and unlinked until the Super Admin
+    verifies the patient's identity and links it to their one permanent patient ID."""
+    from app.clinic import accounts as clinic_accounts
+    from app.clinic.common import ClinicError
+    ip = client_ip(request)
+    if body.password != body.confirm_password:
+        raise HTTPException(400, {"message": "Passwords do not match.", "field": "confirm_password"})
+    try:
+        user = users.create_user(f"{body.first_name} {body.last_name}", body.email, body.password, "PATIENT",
+                                 source="patient-portal", is_active=False, phone=body.phone)
+    except UserError as e:
+        audit.record("REGISTER", "failed", actor_email=users.normalize_email(body.email), ip=ip,
+                     details={"role": "PATIENT", "reason": str(e) if e.field != "password" else "weak password"})
+        raise HTTPException(e.status, {"message": str(e), "field": e.field}) from e
+    try:
+        clinic_accounts.patient_signup(body.model_dump(), source="self", user_id=user["id"])
+    except ClinicError as e:
+        raise HTTPException(e.status, {"message": str(e), "field": e.field}) from e
+    audit.record("REGISTER", "success", user=user, ip=ip, target=f"user:{user['id']}",
+                 details={"assigned_role": "PATIENT", "status": "awaiting identity verification"})
+    return {"message": "Registration received. The hospital will verify your identity and link your account to your "
+                       "patient record; you can sign in once it is activated.",
+            "user": {"id": user["id"], "email": user["email"], "role": "PATIENT", "is_active": False}}
+
+
 @router.post("/login")
 def login(body: LoginIn, request: Request, response: Response):
     s = get_settings()
@@ -106,12 +148,21 @@ def login(body: LoginIn, request: Request, response: Response):
         audit.record("LOGIN", "locked", actor_email=email, ip=ip)
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                             f"Too many failed attempts. Try again in {s.login_lockout_minutes} minutes.")
+    if ip and login_failure_limiter.blocked(ip):
+        audit.record("LOGIN", "locked", actor_email=email, ip=ip, details={"reason": "too many failures from this address"})
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "Too many failed sign-in attempts from this network. Try again in a few minutes.")
     user = users.get_user_with_hash(email)
     ok = verify_password(user["password_hash"] if user else DUMMY_HASH, body.password)
     if not user or not ok:
         throttle.fail(email)
+        if ip:
+            login_failure_limiter.record(ip)
         audit.record("LOGIN", "failed", actor_email=email, ip=ip, details={"reason": "invalid credentials"})
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password.")
+    if user.get("suspended"):
+        audit.record("LOGIN", "denied", user=user, ip=ip, details={"reason": "suspended account"})
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This account is suspended. Contact the hospital administrator.")
     if not user["is_active"]:
         audit.record("LOGIN", "denied", user=user, ip=ip, details={"reason": "inactive account"})
         raise HTTPException(status.HTTP_403_FORBIDDEN,

@@ -17,13 +17,45 @@ ALLOWED_SETTINGS = {
 }
 
 
-def save(user_id: int, result: dict, origin: str = "query_studio") -> int:
+def _result_meta(result: dict) -> str:
+    """What is kept about a result: its shape and how it was verified — never the rows. A single
+    aggregate figure (a count, an average: the KPI card) is the one value stored, because it identifies
+    no individual; it is shown again only while the user may still run the query (see ``detail``)."""
+    verification = result.get("verification") or {}
+    meta = {
+        "columns": result.get("column_meta") or [{"name": c} for c in result.get("columns") or []],
+        "row_count": result.get("row_count"),
+        "truncated": result.get("truncated"),
+        "tables": result.get("tables") or [],
+        "plan": result.get("plan"),
+        "stages": result.get("stages") or [],
+        "verification": {"status": verification.get("status"), "detail": verification.get("detail"),
+                         "checks": verification.get("checks") or []},
+        "warnings": result.get("warnings") or [],
+        "corrections": result.get("corrections") or [],
+        "kpi": result.get("kpi"),
+        "answer": result.get("answer") if result.get("kpi") else None,
+        "fallback_reason": result.get("fallback_reason"),
+    }
+    return json.dumps(meta, default=str)
+
+
+def save(user_id: int, result: dict, origin: str = "query_studio", context_id: str | None = None,
+         parent_id: int | None = None) -> int:
     with get_appdb().session() as conn:
         cur = conn.execute(
             "INSERT INTO query_history (user_id, question, interpretation, sql, engine, status, error, duration_ms,"
-            " row_count, origin) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            " row_count, origin, normalized_question, intent, validation_status, permission_status,"
+            " execution_status, semantic_status, execution_ms, mode, model, fallback_used, error_code,"
+            " error_category, context_id, parent_id, result_meta)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (user_id, result["question"][:500], result.get("interpretation"), result.get("sql"), result.get("engine"),
-             result["status"], result.get("error"), result.get("duration_ms"), result.get("row_count"), origin))
+             result["status"], result.get("error"), result.get("duration_ms"), result.get("row_count"), origin,
+             (result.get("normalized_question") or "")[:1000] or None, result.get("intent"),
+             result.get("validation_status"), result.get("permission_status"), result.get("execution_status"),
+             (result.get("verification") or {}).get("status"), result.get("execution_ms"), result.get("mode"),
+             result.get("model") if result.get("mode") == "llm" else None, 1 if result.get("fallback_used") else 0,
+             result.get("error_code"), result.get("error_category"), context_id, parent_id, _result_meta(result)))
         return cur.lastrowid
 
 
@@ -31,16 +63,20 @@ FUZZY_CANDIDATES = 5000  # most recent entries considered by a fuzzy search
 
 
 def list_history(user_id: int | None, limit: int = 50, offset: int = 0, status: str | None = None,
-                 search: str | None = None) -> dict:
+                 search: str | None = None, date_from: str | None = None, date_to: str | None = None) -> dict:
     """User-scoped history. With ``search``, results are typo-tolerant and ranked by match
     strength (exact question > exact words > partial words > spelling variants), newest first
-    within the same strength. Scoping and status filters are applied in SQL before matching,
+    within the same strength. Scoping, status and date filters are applied in SQL before matching,
     so another user's history can never appear."""
-    where, params = [], []
+    where, params = ["h.deleted_at IS NULL"], []
     if user_id is not None:
         where.append("h.user_id = ?"); params.append(user_id)
     if status:
         where.append("h.status = ?"); params.append(status)
+    if date_from:
+        where.append("substr(h.created_at, 1, 10) >= ?"); params.append(date_from)
+    if date_to:
+        where.append("substr(h.created_at, 1, 10) <= ?"); params.append(date_to)
     clause = (" WHERE " + " AND ".join(where)) if where else ""
     select = (f"SELECT h.*, u.email AS user_email, u.full_name AS user_name FROM query_history h"
               f" JOIN users u ON u.id = h.user_id{clause} ORDER BY h.id DESC")
@@ -57,20 +93,42 @@ def list_history(user_id: int | None, limit: int = 50, offset: int = 0, status: 
 
 
 def _public(row) -> dict:
-    """History rows without the internal generator name (not shown to staff)."""
+    """A history row for the list view: metadata only (the stored result shape stays in the detail view)."""
     item = dict(row)
-    item.pop("engine", None)
+    item.pop("result_meta", None)
+    item.pop("deleted_at", None)
+    item.pop("engine", None)  # internal label; ``mode`` ("llm" / "rules") and ``model`` are the public fields
+    item["fallback_used"] = bool(item.get("fallback_used"))
     return item
 
 
 def get_entry(entry_id: int) -> dict | None:
     with get_appdb().session() as conn:
-        row = conn.execute("SELECT * FROM query_history WHERE id = ?", (entry_id,)).fetchone()
+        row = conn.execute("SELECT * FROM query_history WHERE id = ? AND deleted_at IS NULL", (entry_id,)).fetchone()
     return dict(row) if row else None
 
 
+def detail(entry: dict) -> dict:
+    """A history entry with its stored interpretation/verification metadata parsed."""
+    item = _public(entry)
+    try:
+        item["result_meta"] = json.loads(entry.get("result_meta") or "{}")
+    except ValueError:
+        item["result_meta"] = {}
+    return item
+
+
+def delete_entry(entry_id: int, user_id: int) -> bool:
+    """Remove an entry from the user's own history (soft delete: the audit trail is unaffected)."""
+    with get_appdb().session() as conn:
+        cur = conn.execute("UPDATE query_history SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') "
+                           "WHERE id = ? AND user_id = ? AND deleted_at IS NULL", (entry_id, user_id))
+        return cur.rowcount > 0
+
+
 def stats(user_id: int | None) -> dict:
-    clause, params = ("WHERE user_id = ?", (user_id,)) if user_id is not None else ("", ())
+    clause, params = ("WHERE deleted_at IS NULL AND user_id = ?", (user_id,)) if user_id is not None \
+        else ("WHERE deleted_at IS NULL", ())
     with get_appdb().session() as conn:
         rows = conn.execute(f"SELECT status, COUNT(*) n FROM query_history {clause} GROUP BY status", params).fetchall()
         avg = conn.execute(f"SELECT ROUND(AVG(duration_ms)) FROM query_history {clause}", params).fetchone()[0]

@@ -96,6 +96,9 @@ class ColumnInfo:
     key_hint: str | None = None  # "Primary key" / "Foreign key candidate" from schema_dictionary
     references: tuple[str, str] | None = None  # inferred (table, column) for FK candidates
     is_date: bool = False
+    # True when every stored value starts with ISO 'YYYY-MM-DD' (verified against the data, not
+    # assumed), so text comparison is a correct date comparison.
+    date_iso: bool = True
     categorical_values: list[str] | None = None  # distinct values for low-cardinality text
     null_count: int = 0
 
@@ -213,6 +216,10 @@ def introspect(conn: sqlite3.Connection) -> SchemaCatalog:
     for t in tables.values():
         for c in t.columns:
             c.null_count = conn.execute(f'SELECT COUNT(*) FROM "{t.name}" WHERE "{c.name}" IS NULL').fetchone()[0]
+            if c.is_date:
+                c.date_iso = conn.execute(
+                    f'SELECT COUNT(*) FROM "{t.name}" WHERE "{c.name}" IS NOT NULL AND "{c.name}" NOT GLOB '
+                    "'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'").fetchone()[0] == 0
             if c.type != "TEXT" or c.is_date or c.key_hint or c.name.endswith("_id"):
                 continue
             distinct = conn.execute(f'SELECT COUNT(DISTINCT "{c.name}") FROM "{t.name}"').fetchone()[0]

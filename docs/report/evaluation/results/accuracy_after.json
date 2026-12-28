@@ -1,0 +1,770 @@
+{
+ "rules": {
+  "per_class": {
+   "Single value": {
+    "n": 6,
+    "correct": 6,
+    "asked": 0,
+    "wrong": 0
+   },
+   "Grouped counts": {
+    "n": 8,
+    "correct": 8,
+    "asked": 0,
+    "wrong": 0
+   },
+   "Joined labels": {
+    "n": 6,
+    "correct": 6,
+    "asked": 0,
+    "wrong": 0
+   },
+   "Filters and ranges": {
+    "n": 8,
+    "correct": 6,
+    "asked": 2,
+    "wrong": 0
+   },
+   "Sorting and top-N": {
+    "n": 8,
+    "correct": 7,
+    "asked": 1,
+    "wrong": 0
+   },
+   "Rates and averages": {
+    "n": 6,
+    "correct": 6,
+    "asked": 0,
+    "wrong": 0
+   }
+  },
+  "rows": [
+   {
+    "class": "Single value",
+    "q": "How many patients are there?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.23
+   },
+   {
+    "class": "Single value",
+    "q": "How many appointments are there?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Single value",
+    "q": "What is the average length of stay?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Single value",
+    "q": "How many beds are available?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Single value",
+    "q": "How many doctors are there?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Single value",
+    "q": "How many emergency admissions are there?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Beds by status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Appointments by status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Admissions by admission type",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Equipment by status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Allergies by severity",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Encounters by encounter type",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Wards by ward type",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Invoices by payment status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Joined labels",
+    "q": "Encounters by department",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Joined labels",
+    "q": "Diagnoses by diagnosis name",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Joined labels",
+    "q": "Equipment by department",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Joined labels",
+    "q": "Beds by ward type",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Joined labels",
+    "q": "Admissions by ward name",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Joined labels",
+    "q": "Appointments by doctor specialization",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "How many severe allergies are there?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "Admissions by admission type excluding emergency",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "How many appointments were no-shows?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "How many equipment items are out of service?",
+    "verdict": "asked/declined",
+    "status": "needs_clarification",
+    "engine": null,
+    "seconds": 0.01
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "How many encounters in 2025?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "How many cancelled appointments came through the mobile app?",
+    "verdict": "asked/declined",
+    "status": "needs_clarification",
+    "engine": null,
+    "seconds": 0.01
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "Admissions between 2024 and 2025 by admission type",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "How many emergency encounters are there?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Beds by status in ascending order",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Appointments by status in descending order",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Top 3 diagnoses",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Top 4 departments by number of encounters",
+    "verdict": "asked/declined",
+    "status": "cannot_answer",
+    "engine": null,
+    "seconds": 0.01
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Encounters by department alphabetical",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Which ward has the highest average length of stay?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Which department has the most encounters?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Monthly encounters newest first",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Rates and averages",
+    "q": "No-show rate by booking channel",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Rates and averages",
+    "q": "Percentage of emergency admissions",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Rates and averages",
+    "q": "Average appointment wait by status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Rates and averages",
+    "q": "Average net amount by payment status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Rates and averages",
+    "q": "Total net amount by payment status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Rates and averages",
+    "q": "Average length of stay by admission type",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   }
+  ],
+  "total": {
+   "n": 42,
+   "correct": 39,
+   "asked": 3,
+   "wrong": 0
+  }
+ },
+ "hybrid": {
+  "per_class": {
+   "Single value": {
+    "n": 6,
+    "correct": 6,
+    "asked": 0,
+    "wrong": 0
+   },
+   "Grouped counts": {
+    "n": 8,
+    "correct": 8,
+    "asked": 0,
+    "wrong": 0
+   },
+   "Joined labels": {
+    "n": 6,
+    "correct": 6,
+    "asked": 0,
+    "wrong": 0
+   },
+   "Filters and ranges": {
+    "n": 8,
+    "correct": 8,
+    "asked": 0,
+    "wrong": 0
+   },
+   "Sorting and top-N": {
+    "n": 8,
+    "correct": 8,
+    "asked": 0,
+    "wrong": 0
+   },
+   "Rates and averages": {
+    "n": 6,
+    "correct": 6,
+    "asked": 0,
+    "wrong": 0
+   }
+  },
+  "rows": [
+   {
+    "class": "Single value",
+    "q": "How many patients are there?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Single value",
+    "q": "How many appointments are there?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.01
+   },
+   {
+    "class": "Single value",
+    "q": "What is the average length of stay?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Single value",
+    "q": "How many beds are available?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Single value",
+    "q": "How many doctors are there?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Single value",
+    "q": "How many emergency admissions are there?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Beds by status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Appointments by status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Admissions by admission type",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Equipment by status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Allergies by severity",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Encounters by encounter type",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Wards by ward type",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Grouped counts",
+    "q": "Invoices by payment status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Joined labels",
+    "q": "Encounters by department",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Joined labels",
+    "q": "Diagnoses by diagnosis name",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Joined labels",
+    "q": "Equipment by department",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Joined labels",
+    "q": "Beds by ward type",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Joined labels",
+    "q": "Admissions by ward name",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Joined labels",
+    "q": "Appointments by doctor specialization",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "How many severe allergies are there?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "Admissions by admission type excluding emergency",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "How many appointments were no-shows?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "How many equipment items are out of service?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "local-model",
+    "seconds": 2.03
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "How many encounters in 2025?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "How many cancelled appointments came through the mobile app?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "local-model",
+    "seconds": 2.22
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "Admissions between 2024 and 2025 by admission type",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Filters and ranges",
+    "q": "How many emergency encounters are there?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Beds by status in ascending order",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Appointments by status in descending order",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Top 3 diagnoses",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Top 4 departments by number of encounters",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "local-model",
+    "seconds": 2.85
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Encounters by department alphabetical",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Which ward has the highest average length of stay?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Which department has the most encounters?",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Sorting and top-N",
+    "q": "Monthly encounters newest first",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Rates and averages",
+    "q": "No-show rate by booking channel",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Rates and averages",
+    "q": "Percentage of emergency admissions",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Rates and averages",
+    "q": "Average appointment wait by status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Rates and averages",
+    "q": "Average net amount by payment status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Rates and averages",
+    "q": "Total net amount by payment status",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   },
+   {
+    "class": "Rates and averages",
+    "q": "Average length of stay by admission type",
+    "verdict": "correct",
+    "status": "success",
+    "engine": "rule-based-fallback",
+    "seconds": 0.02
+   }
+  ],
+  "total": {
+   "n": 42,
+   "correct": 42,
+   "asked": 0,
+   "wrong": 0
+  }
+ }
+}

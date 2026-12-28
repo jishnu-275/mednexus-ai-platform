@@ -193,8 +193,11 @@ def compose(question: str, sql: str | None, columns: list[str], rows: list[list]
         word = _agg_word(vcol, tree)
         if word and word not in vname and word != "number of":
             vname = f"{word} {vname}"
-        elif word == "number of" or vcol.lower().startswith("count"):
+        elif vcol.lower() in {"count", "count(*)"} or vcol.lower().startswith("count("):
             vname = f"number of {entity}"
+        elif word == "number of":
+            # COUNT(DISTINCT x) AS "patients": the alias names what was counted, not the FROM table.
+            vname = f"number of {_human(vcol)}"
         hi = max(valued, key=lambda r: r[value_idx])
         lo = min(valued, key=lambda r: r[value_idx])
         more = " (more groups exist beyond the row limit)" if truncated else ""
@@ -235,5 +238,7 @@ def compose(question: str, sql: str | None, columns: list[str], rows: list[list]
         return {"answer": ans + more, "kpi": None}
 
     # ---- listings ----------------------------------------------------------------------------
-    shown = f"showing the first {n:,}" if truncated else f"{n:,} record{'s' if n != 1 else ''}"
-    return {"answer": f"Found {shown} from {entity}{filt}.", "kpi": None}
+    if truncated:
+        return {"answer": f"Showing the first {n:,} matching records from {entity}{filt}; more records match "
+                          "than can be shown at once.", "kpi": None}
+    return {"answer": f"Found {n:,} record{'s' if n != 1 else ''} from {entity}{filt}.", "kpi": None}

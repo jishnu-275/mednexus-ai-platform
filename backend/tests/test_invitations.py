@@ -202,8 +202,8 @@ def test_migrations_preserve_existing_accounts(tmp_dir):
     conn.commit()
     conn.close()
     db = AppDB(path)
-    assert db.applied_migrations == [1, 2]
+    assert db.applied_migrations == [1, 2, 3, 4]  # 3 = query history details, 4 = roles & clinical workflows
     assert AppDB(path).applied_migrations == []
     with db.session() as c:
         assert c.execute("SELECT email, role, employee_id FROM users").fetchall()[0][:] == ("old@x.org", "DOCTOR", None)
-        assert c.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 2
+        assert c.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 4

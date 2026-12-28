@@ -29,13 +29,31 @@ export function AnalysisCard({ id, canExport }: { id: string; canExport: boolean
   );
 }
 
-interface BCol { name: string; type: string; is_date: boolean; references: string | null; values: string[] | null }
-interface BTable { name: string; columns: BCol[] }
+interface BCol { name: string; type: string; is_date: boolean; is_measure?: boolean; references: string | null; values: string[] | null }
+interface BTable { name: string; columns: BCol[]; metrics?: string[] }
 
-const METRICS = [
+export const METRICS = [
   { value: "count", label: "Count of rows" }, { value: "count_distinct", label: "Count distinct" },
-  { value: "avg", label: "Average" }, { value: "sum", label: "Sum" }, { value: "min", label: "Minimum" }, { value: "max", label: "Maximum" },
+  { value: "avg", label: "Average" }, { value: "sum", label: "Sum" },
+  { value: "min", label: "Minimum / earliest" }, { value: "max", label: "Maximum / latest" },
 ];
+
+const isMeasure = (c: BCol) => c.is_measure ?? (["INTEGER", "REAL", "NUMERIC", "FLOAT", "DOUBLE"].includes(c.type) && !c.name.endsWith("_id"));
+
+/** Measure columns valid for a metric: numbers for average/sum, numbers or dates for min/max, any column for distinct. */
+export function measureColumns(metric: string, cols: BCol[]): BCol[] {
+  if (metric === "count") return [];
+  if (metric === "count_distinct") return cols;
+  if (metric === "min" || metric === "max") return cols.filter((c) => isMeasure(c) || c.is_date);
+  return cols.filter(isMeasure);
+}
+
+/** Metrics this table can actually compute (a metric with no valid measure column is not offered). */
+export function availableMetrics(table: BTable | undefined) {
+  if (!table) return METRICS.filter((m) => m.value === "count");
+  const allowed = table.metrics ?? METRICS.map((m) => m.value).filter((m) => m === "count" || measureColumns(m, table.columns).length);
+  return METRICS.filter((m) => allowed.includes(m.value));
+}
 
 export function Builder({ canExport }: { canExport: boolean }) {
   const tables = useApi<{ tables: BTable[] }>("/api/analytics/builder/tables");
@@ -49,13 +67,17 @@ export function Builder({ canExport }: { canExport: boolean }) {
   }, [tables.data, form.table]);
   const table = tables.data?.tables.find((t) => t.name === form.table);
   const cols = useMemo(() => table?.columns ?? [], [table]);
-  const numeric = cols.filter((c) => ["INTEGER", "REAL"].includes(c.type) && !c.name.endsWith("_id"));
   const groupable = cols.filter((c) => c.type === "TEXT" && !c.is_date && (c.values || c.references));
   const dates = cols.filter((c) => c.is_date);
   const filterCol = cols.find((c) => c.name === form.filter_column);
+  const metrics = availableMetrics(table);
   const needsMeasure = form.metric !== "count";
-  const measureChoices = form.metric === "count_distinct" ? cols : numeric;  // sum/avg/min/max: numeric only
+  const measureChoices = measureColumns(form.metric, cols);
+  const hiddenMetrics = METRICS.length - metrics.length;
   useEffect(() => { setResult(null); setError(null); }, [form.table]);
+  useEffect(() => {  // a metric this table cannot compute falls back to a count
+    if (table && !metrics.some((m) => m.value === form.metric)) setForm((f) => ({ ...f, metric: "count", measure: "" }));
+  }, [table, metrics, form.metric]);
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const body = {
     ...form, measure: needsMeasure ? form.measure || null : null,
@@ -81,7 +103,7 @@ export function Builder({ canExport }: { canExport: boolean }) {
           {(tables.data?.tables ?? []).map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
         </Select>
         <Select label="Metric" value={form.metric} onChange={(e) => set({ metric: e.target.value, measure: "" })}>
-          {METRICS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+          {metrics.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
         </Select>
         {needsMeasure && (
           <Select label="Measure" value={form.measure} onChange={(e) => set({ measure: e.target.value })}>
@@ -124,6 +146,12 @@ export function Builder({ canExport }: { canExport: boolean }) {
           {[10, 25, 50, 100, 200].map((n) => <option key={n} value={n}>{n}</option>)}
         </Select>
       </div>
+      {hiddenMetrics > 0 && table && (
+        <p className="mt-2 text-xs text-ink-muted" data-testid="metric-note">
+          {table.name} has no numeric{metrics.some((m) => m.value === "min") ? "" : " or date"} column, so
+          {metrics.some((m) => m.value === "min") ? " average and sum are" : " average, sum, minimum and maximum are"} not offered.
+        </p>
+      )}
       <div className="mt-4 flex flex-wrap gap-2">
         <Button icon={Play} loading={busy} onClick={run} disabled={!form.table}>Run</Button>
         {canExport && result?.status === "ok" && (

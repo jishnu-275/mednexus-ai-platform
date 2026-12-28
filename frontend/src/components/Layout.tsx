@@ -135,11 +135,13 @@ export function AccessDenied({ message }: { message?: string }) {
 
 /** Client-side guard for UX only — every API endpoint enforces the same rules server-side. */
 export function Protected({ page, children }: { page?: string; children: ReactNode }) {
-  const { user, loading, canPage } = useAuth();
+  const { user, loading, canPage, home } = useAuth();
   const location = useLocation();
   if (loading) return <div className="p-8"><Spinner label="Checking your session…" /></div>;
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   if (user.must_change_password && location.pathname !== "/settings") return <Navigate to="/settings" replace />;
+  // Roles without the analytics dashboard (reception, patients) land on their own home page.
+  if (page === "dashboard" && !canPage("dashboard") && PAGE_DEFS[home]) return <Navigate to={PAGE_DEFS[home].path} replace />;
   if (page && !canPage(page)) return <AccessDenied />;
   return <>{children}</>;
 }

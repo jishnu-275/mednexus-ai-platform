@@ -39,7 +39,11 @@ def test_unanswerable_question_gives_plain_guidance(client_for):
     r = client_for("ADMIN").mutate("POST", "/api/query/ask", json={"question": "zebra giraffe walrus purple"}).json()
     assert r["status"] in {"cannot_answer", "needs_clarification"}
     _assert_no_internals(r, "unanswerable question")
-    assert "model" not in json.dumps(r).lower()
+    # The NL2SQL overhaul requires every response to state which engine answered (mode / model /
+    # fallback_used), so those *fields* now exist. The guidance text itself must still be plain.
+    shown = " ".join(str(r.get(k) or "") for k in ("error", "hint", "interpretation")).lower()
+    assert "model" not in shown and "ollama" not in shown and "traceback" not in shown
+    assert {"mode", "model", "fallback_used", "error_category"} <= set(r)
 
 
 @pytest.mark.parametrize("path", ["/api/admin/system", "/api/system/status", "/api/dashboard", "/api/settings",
@@ -83,6 +87,8 @@ def test_patient_chart_names_sodium_plainly(client_for, hosp):
     # A patient with a sodium result and few results overall, so it is within the chart's latest 25.
     pid = direct(hosp, "SELECT o.patient_id FROM lab_results r JOIN lab_orders o ON o.lab_order_id = r.lab_order_id "
                        "GROUP BY o.patient_id HAVING SUM(r.test_code IS NULL) > 0 ORDER BY COUNT(*) LIMIT 1")[0][0]
+    from tests.conftest import assign_patient
+    assign_patient(client_for("DOCTOR"), pid)
     chart = client_for("DOCTOR").get(f"/api/patients/{pid}/chart").json()
     labs = next(s for s in chart["sections"] if s["title"] == "Laboratory results")
     tests = {row[labs["columns"].index("test")] for row in labs["rows"]}
