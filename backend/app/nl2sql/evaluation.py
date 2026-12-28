@@ -148,6 +148,12 @@ def run_case(case: dict, hospital: HospitalDB, engine: str, cache: dict[str, obj
             ref_sql = exp["ref"].format(**placeholders())
             ref = _direct(hospital, ref_sql)
             mode = exp.get("cmp", "scalar")
+            # A result of the wrong shape (e.g. one column where a label and a value are expected) is a
+            # wrong answer, not a crash of the evaluation.
+            needed = 2 if mode == "pairs" else (exp.get("cell", 0) + 1 if mode == "scalar" else 1)
+            if r.rows and len(r.columns) < needed:
+                problems.append(f"result has {len(r.columns)} column(s); the comparison needs {needed}")
+                mode = "shape_mismatch"
             if mode == "scalar":
                 got = r.rows[0][exp.get("cell", 0)] if r.rows else None
                 if not _close(got, ref[0][0]):
